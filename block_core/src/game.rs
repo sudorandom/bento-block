@@ -1,4 +1,5 @@
 use crate::board::{sanitize_color, Board, ClearMask};
+use crate::opening::build_opening;
 use crate::pieces::{
     piece_def, TrayPiece, PIECES, PIECE_ID_1X5, PIECE_ID_3X3, PIECE_ID_5X1, SMALL_RESCUE_IDS,
 };
@@ -8,8 +9,12 @@ use crate::{BOARD_SIZE, NUM_COLORS, STREAK_GRACE_MOVES, TRAY_SIZE};
 
 const EARLY_GAME_SCORE_THRESHOLD: u32 = 300;
 const ALL_CLEAR_BONUS: u32 = 500;
-const MAX_DEAL_CANDIDATES: usize = 20;
-const MAX_DFS_SIM_BUDGET: u8 = 48;
+/// Bonus base points per cleared row/column made entirely of one matching food type (multiplied by combo).
+pub const PURE_LINE_BONUS: u32 = 200;
+/// Bonus base points per cleared row/column containing all 7 food types (multiplied by combo).
+pub const RAINBOW_LINE_BONUS: u32 = 200;
+const MAX_DEAL_CANDIDATES: usize = 12;
+const MAX_DFS_SIM_BUDGET: u8 = 24;
 const MAX_BRANCH_PLACEMENTS: usize = 4;
 
 /// Summary of the state changes caused by a successful piece placement.
@@ -18,6 +23,10 @@ pub struct PlaceOutcome {
     pub placed_cells: u8,
     pub cleared: ClearMask,
     pub lines_cleared: u8,
+    /// Number of cleared rows/columns composed entirely of one matching food/color.
+    pub pure_lines: u8,
+    /// Number of cleared rows/columns containing all 7 distinct food/color types.
+    pub rainbow_lines: u8,
     pub points_gained: u32,
     pub new_combo: u16,
     pub all_clear: bool,
@@ -46,8 +55,34 @@ pub struct GameState {
 }
 
 impl GameState {
-    /// Starts a fresh run with a fair initial 3-piece tray and centered cursor.
+    /// Starts a fresh run with a curated opening board and matching 3-piece tray so
+    /// the first line-clearing placement glows immediately on frame 1.
     pub fn new(seed: u32, high_score: u32) -> Self {
+        let mut rng = XorShift32::new(seed);
+        let opening = build_opening(&mut rng);
+        let mut state = Self {
+            board: opening.board,
+            tray: opening.tray,
+            selected: 0,
+            cursor_x: opening.cursor_x,
+            cursor_y: opening.cursor_y,
+            score: 0,
+            high_score,
+            combo: 0,
+            streak_grace: 0,
+            lines_cleared: 0,
+            max_combo: 0,
+            pieces_placed: 0,
+            game_over: false,
+            rng,
+        };
+        state.clamp_cursor();
+        state.game_over = !state.has_playable_move();
+        state
+    }
+
+    /// Starts a fresh run on a completely empty 8x8 board with a fair initial 3-piece tray.
+    pub fn new_empty(seed: u32, high_score: u32) -> Self {
         let mut state = Self {
             board: Board::new(),
             tray: [None; TRAY_SIZE],
@@ -173,12 +208,14 @@ impl GameState {
             return None;
         }
         let piece = self.active_piece()?;
-        let (placed_cells, cleared, all_clear) =
-            self.board
-                .place_and_clear(piece, self.cursor_x, self.cursor_y)?;
+        let (placed_cells, cleared, pure_lines, rainbow_lines, all_clear) = self
+            .board
+            .place_and_clear(piece, self.cursor_x, self.cursor_y)?;
 
         let cleared_lines = cleared.line_count();
-        let line_base_points = base_line_clear_points(cleared_lines);
+        let line_base_points = base_line_clear_points(cleared_lines)
+            .saturating_add((pure_lines as u32).saturating_mul(PURE_LINE_BONUS))
+            .saturating_add((rainbow_lines as u32).saturating_mul(RAINBOW_LINE_BONUS));
 
         let line_points = if cleared_lines > 0 {
             self.combo = self.combo.saturating_add(1);
@@ -234,6 +271,8 @@ impl GameState {
             placed_cells,
             cleared,
             lines_cleared: cleared_lines,
+            pure_lines,
+            rainbow_lines,
             points_gained,
             new_combo: self.combo,
             all_clear,

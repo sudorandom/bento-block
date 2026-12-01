@@ -61,6 +61,7 @@ BUTTER_GLOW   = hex_rgba("#FCE7A2")  # 12. Soft butter glow
 WHITE         = hex_rgba("#FFFFFF")  # 13. Cream sparkle white
 CORAL_ACCENT  = hex_rgba("#EB8A7E")  # 14. Cozy coral accent (active highlight / combo)
 SAGE_ACCENT   = hex_rgba("#87C9AE")  # 15. Soft sage accent
+NORI          = hex_rgba("#384A42")  # Roasted seaweed dark charcoal-green (onigiri & nigiri wrap)
 
 # 7 Cozy Pastel Block Color Families: (light, mid, shade, deep)
 BLOCK_FAMILIES: List[Tuple[str, RGBA, RGBA, RGBA, RGBA]] = [
@@ -246,131 +247,278 @@ BADGE_FONT_4X5: Dict[str, List[str]] = {
 # =============================================================================
 
 def draw_block_16x16(canvas: Canvas, ox: int, oy: int, color_idx: int) -> None:
-    """Draw a lush 16x16 cozy rounded pillow block with subtle colorblind-friendly motif."""
+    """
+    Draw a 16x16 cozy, low-noise bento food block tile. Each tile keeps a unified pastel
+    pillow silhouette (no harsh internal dark outlines) with subtle bento food textures so
+    8x8 rows, columns, and matching single-food lines read cleanly at a glance:
+      0 (peach_coral):    Salmon Nigiri / Sashimi (marbled coral salmon + nori/rice base)
+      1 (mint_sage):      Edamame / Matcha (calm mint cushion with soft twin bean puffs)
+      2 (butter_lemon):   Tamagoyaki (fluffy yellow omelette with two gentle horizontal layers)
+      3 (sky_periwinkle): Onigiri (soft sky-blue cushion with subtle rice peak & nori tab)
+      4 (lavender_lilac): Taro / Sweet Potato (soft purple cushion with pale lilac coin & sesame)
+      5 (rose_berry):     Narutomaki (soft rose cushion with gentle pastel pink swirl)
+      6 (apricot_honey):  Carrot Slice (warm apricot cushion with subtle carved petal sheen)
+    """
     _, light, mid, shade, deep = BLOCK_FAMILIES[color_idx]
 
-    # Rounded outer outline in COCOA (4 extreme corners left transparent for soft rounding)
-    canvas.hline(ox + 1, oy + 0, 14, COCOA)
-    canvas.hline(ox + 1, oy + 15, 14, COCOA)
-    canvas.vline(ox + 0, oy + 1, 14, COCOA)
-    canvas.vline(ox + 15, oy + 1, 14, COCOA)
+    cmap: Dict[str, RGBA] = {
+        "o": COCOA,
+        "w": WHITE,
+        "c": CREAM_CARD,
+        "r": LINEN,
+        "l": light,
+        "m": mid,
+        "s": shade,
+        "d": deep,
+        "n": NORI,
+    }
 
-    # Interior fill with mid tone
-    canvas.fill_rect(ox + 1, oy + 1, 14, 14, mid)
-
-    # Inner rounded corner pixels in COCOA/deep for squishy tactile bevel
-    for cx, cy in ((1, 1), (14, 1), (1, 14), (14, 14)):
-        canvas.set(ox + cx, oy + cy, deep)
-
-    # Top & left soft cushion highlight (light)
-    canvas.hline(ox + 2, oy + 1, 12, light)
-    canvas.hline(ox + 2, oy + 2, 11, light)
-    canvas.vline(ox + 1, oy + 2, 11, light)
-    canvas.vline(ox + 2, oy + 2, 10, light)
-
-    # Bottom & right pillow shading (shade + deep rim)
-    canvas.hline(ox + 2, oy + 13, 12, shade)
-    canvas.vline(ox + 13, oy + 2, 12, shade)
-    canvas.hline(ox + 2, oy + 14, 12, deep)
-    canvas.vline(ox + 14, oy + 2, 12, deep)
-    # Soft cushion corner transition
-    canvas.set(ox + 12, oy + 12, shade)
-    canvas.set(ox + 13, oy + 13, deep)
-    canvas.set(ox + 2, oy + 13, shade)
-    canvas.set(ox + 13, oy + 2, shade)
-
-    # Crisp cozy specular shine (top-left)
-    canvas.set(ox + 2, oy + 2, CREAM_CARD)
-    canvas.set(ox + 3, oy + 2, CREAM_CARD)
-    canvas.set(ox + 2, oy + 3, CREAM_CARD)
-    canvas.set(ox + 5, oy + 2, CREAM_CARD)
-
-    # Subtle cute motif centered in (5..10, 5..10) using light + shade
     if color_idx == 0:
-        # Peach Coral: tiny cozy heart
-        motif = [
-            ".s.s.",
-            "sllls",
-            ".lll.",
-            "..l..",
+        # Salmon Sashimi / Nigiri: diagonal cream marbling on coral salmon + tidy nori/rice base
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlmlclmmlclmo",
+            "olwmmlclmmlclmmo",
+            "olmmlclmmlclmmmo",
+            "olmlclmmlclmmmso",
+            "ommclmmlclmmmmso",
+            "ommmmlclmmmmmsso",
+            "ommmmmmmmmmmmsso",
+            "osssssonnnosssso",
+            "odddddonnnoddddo",
+            "occccconnnocccco",
+            "ocwccconnnoccwco",
+            "occccconnnocccco",
+            "orrrcconnnoccrro",
+            ".oooooooooooooo.",
         ]
-        canvas.draw_pattern(ox + 5, oy + 6, motif, {"l": light, "s": shade})
     elif color_idx == 1:
-        # Mint Sage: tiny 4-leaf clover
-        motif = [
-            "..l..",
-            ".lsl.",
-            "..l..",
+        # Simple Edamame / Matcha Cushion: calm mint block with two soft plump edamame puffs
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlllllllllmso",
+            "olwmmmmmmmmmmmso",
+            "olmmllmmmmllmmso",
+            "olmcllmmmlclmmso",
+            "olmmmmmmmmmmmmso",
+            "olmmssmmmmssmmso",
+            "olmmmmmmmmmmmmso",
+            "olmmmmllmmmmmmso",
+            "olmmmcllmmmmmmso",
+            "olmmmmmmmmmmmmso",
+            "ommmmmssmmmmmmdo",
+            "ossssssssssssddo",
+            "oddddddddddddddo",
+            ".oooooooooooooo.",
         ]
-        canvas.draw_pattern(ox + 5, oy + 6, motif, {"l": light, "s": shade})
-        canvas.set(ox + 9, oy + 9, shade)
     elif color_idx == 2:
-        # Butter Lemon: tiny sparkle star
-        motif = [
-            "..l..",
-            "..l..",
-            "llcll",
-            "..l..",
-            "..l..",
+        # Simple Tamagoyaki: fluffy butter-yellow block with two soft horizontal omelette layers
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlllllllllmso",
+            "olwmmmmmmmmmmmso",
+            "olmmmmmmmmmmmmso",
+            "olmmssssssssmmso",
+            "olmmllllllllmmso",
+            "olmmmmmmmmmmmmso",
+            "olmmmmmmmmmmmmso",
+            "olmmssssssssmmso",
+            "olmmllllllllmmso",
+            "olmmmmmmmmmmmmso",
+            "ommmmmmmmmmmmmdo",
+            "ossssssssssssddo",
+            "oddddddddddddddo",
+            ".oooooooooooooo.",
         ]
-        canvas.draw_pattern(ox + 5, oy + 5, motif, {"l": light, "c": CREAM_CARD})
     elif color_idx == 3:
-        # Sky Periwinkle: tiny cozy diamond
-        motif = [
-            "..l..",
-            ".lsl.",
-            "ls.sl",
-            ".lsl.",
-            "..s..",
+        # Simple Onigiri Cue: calm sky-blue pillow with subtle light triangle sheen & nori base tab
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlllllllllmso",
+            "olwmmmmllmmmmmso",
+            "olmmmmcllcmmmmso",
+            "olmmmcllllcmmmso",
+            "olmmcllllllcmmso",
+            "olmmllllllllmmso",
+            "olmmllllllllmmso",
+            "olmmlssddsslmmso",
+            "olmmmddddddmmmso",
+            "olmmmddddddmmmso",
+            "ommmmddddddmmmdo",
+            "ossssssssssssddo",
+            "oddddddddddddddo",
+            ".oooooooooooooo.",
         ]
-        canvas.draw_pattern(ox + 5, oy + 5, motif, {"l": light, "s": shade})
     elif color_idx == 4:
-        # Lavender Lilac: tiny twin bubbles / crescent
-        motif = [
-            ".ll..",
-            "l..s.",
-            "l..s.",
-            ".ls..",
+        # Simple Taro / Sweet Potato: soft lavender cushion with pale circular center & tiny sesame
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlllllllllmso",
+            "olwmmmmmmmmmmmso",
+            "olmmmllllllmmmso",
+            "olmmllclclllmmso",
+            "olmmlclllcllmmso",
+            "olmmlclslcllmmso",
+            "olmmllllllllmmso",
+            "olmmllslclllmmso",
+            "olmmmllllllmmmso",
+            "olmmmmssssmmmmso",
+            "ommmmmmmmmmmmmdo",
+            "ossssssssssssddo",
+            "oddddddddddddddo",
+            ".oooooooooooooo.",
         ]
-        canvas.draw_pattern(ox + 6, oy + 6, motif, {"l": light, "s": shade})
     elif color_idx == 5:
-        # Rose Berry: tiny flower blossom
-        motif = [
-            ".l.l.",
-            "..s..",
-            ".l.l.",
+        # Simple Narutomaki: soft rose cushion with gentle pastel center & calm pink swirl
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlllllllllmso",
+            "olwmmccccccmmmso",
+            "olmmccssssccmmso",
+            "olmmcsccccscmmso",
+            "olmmcscsscscmmso",
+            "olmmcscsccscmmso",
+            "olmmcsccccscmmso",
+            "olmmccssssccmmso",
+            "olmmmccccccmmmso",
+            "olmmmmmmmmmmmmso",
+            "ommmmmmmmmmmmmdo",
+            "ossssssssssssddo",
+            "oddddddddddddddo",
+            ".oooooooooooooo.",
         ]
-        canvas.draw_pattern(ox + 5, oy + 6, motif, {"l": light, "s": shade})
-        canvas.set(ox + 7, oy + 7, CREAM_CARD)
     else:
-        # Apricot Honey: tiny warm inner cushion frame
-        canvas.hline(ox + 6, oy + 6, 4, light)
-        canvas.vline(ox + 6, oy + 6, 4, light)
-        canvas.hline(ox + 6, oy + 9, 4, shade)
-        canvas.vline(ox + 9, oy + 6, 4, shade)
+        # Simple Carrot Slice: warm apricot cushion with subtle tonal 4-petal dimples
+        art = [
+            ".oooooooooooooo.",
+            "odlllllllllllldo",
+            "olwwlllllllllmso",
+            "olwmmmmmmmmmmmso",
+            "olmmmllmmllmmmso",
+            "olmmllsmmsllmmso",
+            "olmmmlmllmllmmso",
+            "olmmmslcllsmmmso",
+            "olmmmlmllmllmmso",
+            "olmmllsmmsllmmso",
+            "olmmmllmmllmmmso",
+            "olmmmmmmmmmmmmso",
+            "ommmmmmmmmmmmmdo",
+            "ossssssssssssddo",
+            "oddddddddddddddo",
+            ".oooooooooooooo.",
+        ]
+
+    assert len(art) == 16 and all(len(row) == 16 for row in art), f"bad 16x16 art for {color_idx}"
+    canvas.draw_pattern(ox, oy, art, cmap)
 
 
 def draw_mini_block_8x8(canvas: Canvas, ox: int, oy: int, color_idx: int) -> None:
-    """Draw a crisp 8x8 mini pastel block for the 3-piece side tray."""
+    """Draw a clean, low-noise 8x8 mini pastel bento block for the 3-piece side tray."""
     _, light, mid, shade, deep = BLOCK_FAMILIES[color_idx]
 
-    # Rounded 1px COCOA border (4 corners transparent)
-    canvas.hline(ox + 1, oy + 0, 6, COCOA)
-    canvas.hline(ox + 1, oy + 7, 6, COCOA)
-    canvas.vline(ox + 0, oy + 1, 6, COCOA)
-    canvas.vline(ox + 7, oy + 1, 6, COCOA)
+    cmap: Dict[str, RGBA] = {
+        "o": COCOA,
+        "c": CREAM_CARD,
+        "l": light,
+        "m": mid,
+        "s": shade,
+        "d": deep,
+        "n": NORI,
+    }
 
-    # Interior fill
-    canvas.fill_rect(ox + 1, oy + 1, 6, 6, mid)
-    # Top-left light bevel
-    canvas.hline(ox + 1, oy + 1, 5, light)
-    canvas.vline(ox + 1, oy + 1, 5, light)
-    # Specular dot
-    canvas.set(ox + 2, oy + 2, CREAM_CARD)
-    # Bottom-right shade + deep corner
-    canvas.hline(ox + 2, oy + 6, 5, shade)
-    canvas.vline(ox + 6, oy + 2, 5, shade)
-    canvas.set(ox + 6, oy + 6, deep)
+    if color_idx == 0:
+        # Mini Salmon Sashimi
+        art = [
+            ".oooooo.",
+            "olclclmo",
+            "omlclmso",
+            "ommmmsso",
+            "osonnoso",
+            "oconnoco",
+            "osonnoso",
+            ".oooooo.",
+        ]
+    elif color_idx == 1:
+        # Mini Edamame / Mint
+        art = [
+            ".oooooo.",
+            "olllllmo",
+            "olclmlso",
+            "olmmmlso",
+            "ommlclso",
+            "ommmmmso",
+            "osssssdo",
+            ".oooooo.",
+        ]
+    elif color_idx == 2:
+        # Mini Tamagoyaki
+        art = [
+            ".oooooo.",
+            "olclllmo",
+            "omssssmo",
+            "olllllso",
+            "omssssso",
+            "ommmmmso",
+            "osssssdo",
+            ".oooooo.",
+        ]
+    elif color_idx == 3:
+        # Mini Onigiri Cue
+        art = [
+            ".oooooo.",
+            "olllllmo",
+            "olcllmso",
+            "ollllmso",
+            "omdddmso",
+            "omdddmso",
+            "osssssdo",
+            ".oooooo.",
+        ]
+    elif color_idx == 4:
+        # Mini Taro
+        art = [
+            ".oooooo.",
+            "olllllmo",
+            "olclllso",
+            "olllmlso",
+            "ollllmso",
+            "ommmmmso",
+            "osssssdo",
+            ".oooooo.",
+        ]
+    elif color_idx == 5:
+        # Mini Narutomaki
+        art = [
+            ".oooooo.",
+            "olllllmo",
+            "olccclso",
+            "olcscmso",
+            "olccclso",
+            "ommmmmso",
+            "osssssdo",
+            ".oooooo.",
+        ]
+    else:
+        # Mini Carrot Slice
+        art = [
+            ".oooooo.",
+            "olllllmo",
+            "olclmlso",
+            "ommsmmso",
+            "omlmmlso",
+            "ommmmmso",
+            "osssssdo",
+            ".oooooo.",
+        ]
+
+    assert len(art) == 8 and all(len(row) == 8 for row in art), f"bad 8x8 art for {color_idx}"
+    canvas.draw_pattern(ox, oy, art, cmap)
 
 
 # =============================================================================
@@ -2051,8 +2199,7 @@ def generate_bgm_sunbeam() -> List[float]:
                 att = min(1.0, t / 0.014)
                 decay = math.exp(-t * 1.35)
                 rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.22)
-                trem = 1.0 + 0.05 * math.sin(2.0 * math.pi * 3.4 * t + v_idx)
-                env = att * decay * rel * trem
+                env = att * decay * rel
                 if env <= 1e-4:
                     continue
                 # Warm Rhodes timbre: pure fundamental + soft 2nd & subtle bell 3rd
@@ -2198,11 +2345,11 @@ def generate_bgm_sunbeam() -> List[float]:
             env = min(1.0, t / 0.004) * math.exp(-t * 95.0)
             add_circular(base, n, hp * env * accent)
 
-    # Warm master low-pass (circular!) + gentle soft saturation + normalize to 0.45 peak
+    # Warm master low-pass (circular!) + gentle soft saturation + normalize to 0.90 peak for full 8-bit PCM depth
     buf = one_pole_lowpass(buf, cutoff_hz=4200.0, circular=True)
     buf = [math.tanh(x * 1.15) for x in buf]
     peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.45 / peak
+    scale = 0.90 / peak
     return [x * scale for x in buf]
 
 
@@ -2275,8 +2422,7 @@ def generate_bgm_matcha() -> List[float]:
                 att = min(1.0, t / 0.012)
                 decay = math.exp(-t * 1.9)
                 rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.18)
-                trem = 1.0 + 0.04 * math.sin(2.0 * math.pi * 4.0 * t + v_idx * 0.7)
-                env = att * decay * rel * trem
+                env = att * decay * rel
                 if env <= 1e-4:
                     continue
                 tine = math.exp(-t * 16.0) * 0.15
@@ -2423,7 +2569,7 @@ def generate_bgm_matcha() -> List[float]:
     buf = one_pole_lowpass(buf, cutoff_hz=4000.0, circular=True)
     buf = [math.tanh(x * 1.15) for x in buf]
     peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.45 / peak
+    scale = 0.90 / peak
     return [x * scale for x in buf]
 
 
@@ -2472,22 +2618,22 @@ def generate_bgm_moonlit() -> List[float]:
         dur_sec = dur_steps * step_samples / SAMPLE_RATE
         note_len = int((dur_sec + 0.35) * SAMPLE_RATE)
         amp_per_voice = 0.068 / math.sqrt(len(notes) / 4.0)
-        for v_idx, midi in enumerate(notes):
+        for midi in notes:
             freq = midi_to_hz(midi)
-            # Gentle warm chorus detune pair (+0.35% / -0.35%)
-            w_a = 2.0 * math.pi * (freq * 0.9985) / SAMPLE_RATE
-            w_b = 2.0 * math.pi * (freq * 1.0015) / SAMPLE_RATE
+            w1 = 2.0 * math.pi * freq / SAMPLE_RATE
             for n in range(note_len):
                 t = n / SAMPLE_RATE
                 att = min(1.0, t / 0.095)
                 rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.35)
-                breath = 1.0 + 0.04 * math.sin(2.0 * math.pi * 1.1 * t + v_idx)
-                env = att * rel * breath
+                env = att * rel
                 if env <= 1e-4:
                     continue
-                tri_a = 0.85 * math.sin(w_a * n) - 0.09 * math.sin(3.0 * w_a * n)
-                tri_b = 0.85 * math.sin(w_b * n) + 0.10 * math.sin(2.0 * w_b * n)
-                add_circular(base_start, n, 0.5 * (tri_a + tri_b) * env * amp_per_voice)
+                pad = (
+                    0.86 * math.sin(w1 * n)
+                    + 0.10 * math.sin(2.0 * w1 * n)
+                    - 0.06 * math.sin(3.0 * w1 * n)
+                )
+                add_circular(base_start, n, pad * env * amp_per_voice)
 
     # 2. Delicate Music-Box / Celesta Background Twinkle Arpeggio
     arp_bars = [
@@ -2641,7 +2787,7 @@ def generate_bgm_moonlit() -> List[float]:
     buf = one_pole_lowpass(buf, cutoff_hz=3400.0, circular=True)
     buf = [math.tanh(x * 1.15) for x in buf]
     peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.45 / peak
+    scale = 0.90 / peak
     return [x * scale for x in buf]
 
 
@@ -2863,7 +3009,7 @@ def generate_bgm_pebble() -> List[float]:
     buf = one_pole_lowpass(buf, cutoff_hz=4500.0, circular=True)
     buf = [math.tanh(x * 1.15) for x in buf]
     peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.45 / peak
+    scale = 0.90 / peak
     return [x * scale for x in buf]
 
 

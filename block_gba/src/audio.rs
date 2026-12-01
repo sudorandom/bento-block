@@ -70,8 +70,21 @@ impl<'gba> AudioPlayer<'gba> {
         }
         self.stop_bgm_channel();
         let mut ch = SoundChannel::new_high_priority(track_data(self.current_track));
-        ch.should_loop().volume(num!(0.65));
+        // WAVs are normalized to 0.90 peak for full 8-bit PCM resolution, then scaled softly here.
+        ch.should_loop().volume(num!(0.38));
         self.bgm_channel = self.mixer.play_sound(ch);
+    }
+
+    /// Temporarily silences BGM (e.g. during the Game Over cadence) without changing mute settings.
+    pub fn pause_bgm(&mut self) {
+        self.stop_bgm_channel();
+    }
+
+    /// Resumes the selected BGM track if not muted (e.g. leaving Game Over).
+    pub fn resume_bgm(&mut self) {
+        if !self.bgm_muted && self.bgm_channel.is_none() {
+            self.start_current_track();
+        }
     }
 
     /// Switches to a specific track (`0..BGM_TRACK_COUNT`) and unmutes BGM.

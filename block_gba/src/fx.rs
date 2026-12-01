@@ -187,12 +187,14 @@ impl FxState {
                 timer: CLEAR_ANIM_DURATION,
             };
 
-            // Cozy damped screen shake for multi-line / combo / all-clear.
-            if outcome.all_clear || outcome.lines_cleared >= 3 {
+            let special_lines = outcome.pure_lines.saturating_add(outcome.rainbow_lines);
+
+            // Cozy damped screen shake for multi-line / pure or full-bento / combo / all-clear.
+            if outcome.all_clear || outcome.lines_cleared >= 3 || special_lines >= 2 {
                 self.shake_timer = 14;
                 self.shake_mag = 2;
-            } else if outcome.lines_cleared >= 2 || outcome.new_combo >= 2 {
-                self.shake_timer = 9;
+            } else if outcome.lines_cleared >= 2 || special_lines >= 1 || outcome.new_combo >= 2 {
+                self.shake_timer = 10;
                 self.shake_mag = 1;
             }
 
@@ -225,7 +227,7 @@ impl FxState {
                 tile_ids::SPR_BADGE_CLEAR
             } else if celebrate_new_best {
                 tile_ids::SPR_BADGE_BEST
-            } else if outcome.lines_cleared >= 3 {
+            } else if outcome.lines_cleared >= 3 || special_lines >= 1 {
                 tile_ids::SPR_BADGE_SUPER
             } else if outcome.new_combo >= 2 {
                 tile_ids::SPR_BADGE_COMBO

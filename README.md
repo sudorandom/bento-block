@@ -40,26 +40,29 @@ Load `bento-block.gba` in any GBA emulator (mGBA, RetroArch, OpenEmu, Delta) or 
 
 ## Building & Running
 
-Prerequisites: Rust nightly (`nightly-2026-07-25` with `rust-src`, pinned in `block_gba/rust-toolchain.toml`), `agb-gbafix`, `buf` (via `mise`), `omnibuf`, Python 3, and `mGBA`.
+Prerequisites: [`mise`](https://mise.jdx.dev/) (installs Rust `nightly-2026-07-25` with `rust-src`/`rustfmt`/`clippy`, `just`, `buf`, and `agb-gbafix` from `mise.toml`), Python 3, `omnibuf` (for save inspection), and `mGBA`.
 
 ```sh
+# Install all pinned build tools via mise
+mise install
+
 # Lint proto/bento/v1/save.proto and rebuild proto/descriptor.pb with buf
-make proto
+just proto
 
 # Run core game engine + OmniBuf wire conformance unit tests on host
-make test
+just test
 
 # Regenerate Cozy Pastel Retro graphics & 18157 Hz audio assets
-make assets
+just assets
 
 # Build release GBA ROM (bento-block.gba)
-make rom
+just rom
 
 # Launch in mGBA
-make run
+just run
 
 # Inspect any GBA .sav file as JSON via the omnibuf CLI
-make inspect-save SAV=bento-block.sav
+just inspect-save bento-block.sav
 ```
 
 ## Flashing to Real Hardware

@@ -6,6 +6,7 @@ extern crate std;
 pub mod board;
 pub mod game;
 pub mod omnibuf_codec;
+pub mod opening;
 pub mod pieces;
 pub mod rng;
 pub mod save;
@@ -18,7 +19,9 @@ pub const STREAK_GRACE_MOVES: u8 = 3;
 pub const BGM_TRACK_COUNT: u8 = 4;
 
 pub use board::{Board, ClearMask};
-pub use game::{base_line_clear_points, GameState, PlaceOutcome};
+pub use game::{
+    base_line_clear_points, GameState, PlaceOutcome, PURE_LINE_BONUS, RAINBOW_LINE_BONUS,
+};
 pub use omnibuf_codec::{
     decode_save_data, encode_save_data, encode_save_data_opts, MAX_SAVE_PACKET_LEN,
 };
@@ -199,9 +202,11 @@ mod tests {
         assert!(predicted.is_cell_clearing(4, 3));
         assert!(!predicted.is_cell_clearing(0, 0));
 
-        let (placed, cleared, all_clear) = board.place_and_clear(dot, 7, 3).unwrap();
+        let (placed, cleared, pure, rainbow, all_clear) = board.place_and_clear(dot, 7, 3).unwrap();
         assert_eq!(placed, 1);
         assert_eq!(cleared, predicted);
+        assert_eq!(pure, 0);
+        assert_eq!(rainbow, 0);
         assert!(!all_clear);
         for x in 0..8 {
             assert_eq!(board.get(x, 3), 0);
@@ -225,9 +230,11 @@ mod tests {
                 cols: 1 << 5
             }
         );
-        let (placed, cleared, all_clear) = board.place_and_clear(dom, 5, 6).unwrap();
+        let (placed, cleared, pure, rainbow, all_clear) = board.place_and_clear(dom, 5, 6).unwrap();
         assert_eq!(placed, 2);
         assert_eq!(cleared, predicted);
+        assert_eq!(pure, 0);
+        assert_eq!(rainbow, 0);
         assert!(all_clear);
         assert!(board.is_empty());
 
@@ -269,9 +276,11 @@ mod tests {
         assert!(predicted.is_cell_clearing(5, 7));
         assert!(!predicted.is_cell_clearing(0, 7));
 
-        let (placed, cleared, all_clear) = board.place_and_clear(sq, 4, 2).unwrap();
+        let (placed, cleared, pure, rainbow, all_clear) = board.place_and_clear(sq, 4, 2).unwrap();
         assert_eq!(placed, 4);
         assert_eq!(cleared, predicted);
+        assert_eq!(pure, 0);
+        assert_eq!(rainbow, 0);
         assert!(!all_clear);
         assert_eq!(board.occupied_count(), 1);
         assert_eq!(board.get(0, 7), 7);
@@ -290,7 +299,7 @@ mod tests {
         assert_eq!(base_line_clear_points(4), 1000);
         assert_eq!(base_line_clear_points(5), 1500);
 
-        let mut game = GameState::new(123, 50);
+        let mut game = GameState::new_empty(123, 50);
         // Setup row 0 with 7 filled cells so placing a 1x1 at (7,0) clears row 0 AND causes All-Clear!
         for x in 0..7 {
             game.board.set(x, 0, 1);
@@ -434,7 +443,7 @@ mod tests {
     fn smart_fair_bag_properties_and_rescue() {
         // Test 100 fresh deals for distinct colors & non-triple-identical IDs
         for seed in 1u32..=100 {
-            let game = GameState::new(seed * 7919, 0);
+            let game = GameState::new_empty(seed * 7919, 0);
             let p0 = game.tray[0].unwrap();
             let p1 = game.tray[1].unwrap();
             let p2 = game.tray[2].unwrap();
@@ -727,5 +736,234 @@ mod tests {
         let len2 = encode_save_data(&save, &mut buf).unwrap();
         omnibuf::field0::read_field0_schema_meta(&buf[..len2]).expect("Field #0 present");
         assert_eq!(decode_save_data(&buf[..len2]).unwrap(), save);
+    }
+
+    #[test]
+    fn opening_templates_all_variants_teach_lines_cleanly() {
+        use crate::opening::{build_opening_variant, OPENING_TEMPLATES};
+
+        for tpl_idx in 0..OPENING_TEMPLATES.len() {
+            for flip_x in [false, true] {
+                for flip_y in [false, true] {
+                    let mut rng = XorShift32::new(
+                        (tpl_idx as u32 + 1) * 977 + (flip_x as u32) * 31 + (flip_y as u32) * 7,
+                    );
+                    let setup = build_opening_variant(tpl_idx, flip_x, flip_y, &mut rng);
+
+                    // Clean starting density and zero pre-completed lines.
+                    let occupied = setup.board.occupied_count();
+                    assert!(
+                        (14..=22).contains(&occupied),
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) occupied={occupied}"
+                    );
+                    for r in 0..BOARD_SIZE {
+                        let row_filled = (0..BOARD_SIZE).all(|c| setup.board.get(c, r) != 0);
+                        assert!(
+                            !row_filled,
+                            "tpl {tpl_idx} ({flip_x},{flip_y}) pre-filled row {r}"
+                        );
+                    }
+                    for c in 0..BOARD_SIZE {
+                        let col_filled = (0..BOARD_SIZE).all(|r| setup.board.get(c, r) != 0);
+                        assert!(
+                            !col_filled,
+                            "tpl {tpl_idx} ({flip_x},{flip_y}) pre-filled col {c}"
+                        );
+                    }
+
+                    // Distinct pastel colors and valid non-triple piece IDs in opening tray.
+                    let p0 = setup.tray[0].unwrap();
+                    let p1 = setup.tray[1].unwrap();
+                    let p2 = setup.tray[2].unwrap();
+                    assert_ne!(p0.color, p1.color);
+                    assert_ne!(p1.color, p2.color);
+                    assert_ne!(p0.color, p2.color);
+                    assert!(!(p0.piece_id == p1.piece_id && p1.piece_id == p2.piece_id));
+
+                    let mut game = GameState {
+                        board: setup.board,
+                        tray: setup.tray,
+                        selected: 0,
+                        cursor_x: setup.cursor_x,
+                        cursor_y: setup.cursor_y,
+                        score: 0,
+                        high_score: 0,
+                        combo: 0,
+                        streak_grace: 0,
+                        lines_cleared: 0,
+                        max_combo: 0,
+                        pieces_placed: 0,
+                        game_over: false,
+                        rng,
+                    };
+
+                    // Move 1: immediate line clear right at initial cursor (golden glow on frame 1).
+                    assert!(
+                        game.can_place_active(),
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 1 invalid at ({},{})",
+                        game.cursor_x,
+                        game.cursor_y
+                    );
+                    let preview1 = game.preview_clears();
+                    assert_eq!(
+                        preview1.line_count(),
+                        1,
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 1 should clear 1 line, got {:?}",
+                        preview1
+                    );
+
+                    // Ensure the line being cleared on move 1 uses mixed colors (not monochrome).
+                    let mut distinct_line_colors = [false; (NUM_COLORS as usize) + 1];
+                    for y in 0..BOARD_SIZE {
+                        for x in 0..BOARD_SIZE {
+                            if preview1.is_cell_clearing(x, y) {
+                                let cell = game.board.get(x, y);
+                                if cell != 0 {
+                                    distinct_line_colors[cell as usize] = true;
+                                }
+                            }
+                        }
+                    }
+                    let line_color_count = distinct_line_colors.iter().filter(|&&b| b).count();
+                    assert!(
+                        line_color_count >= 2,
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 1 line should have mixed colors"
+                    );
+
+                    let out1 = game.place_active().expect("move 1 should succeed");
+                    assert_eq!(out1.lines_cleared, 1);
+                    assert!(!out1.all_clear);
+                    assert_eq!(out1.new_combo, 1);
+                    assert_eq!(game.selected, 1);
+
+                    // Move 2: clears a perpendicular line (row -> col or col -> row) for a 2x combo.
+                    game.cursor_x = setup.guided_moves[1].0;
+                    game.cursor_y = setup.guided_moves[1].1;
+                    assert!(
+                        game.can_place_active(),
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 2 invalid at {:?}",
+                        setup.guided_moves[1]
+                    );
+                    let preview2 = game.preview_clears();
+                    assert_eq!(
+                        preview2.line_count(),
+                        1,
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 2 should clear 1 line"
+                    );
+                    assert_ne!(
+                        preview1.rows != 0,
+                        preview2.rows != 0,
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 2 should teach the perpendicular axis"
+                    );
+                    let out2 = game.place_active().expect("move 2 should succeed");
+                    assert_eq!(out2.lines_cleared, 1);
+                    assert!(!out2.all_clear);
+                    assert_eq!(out2.new_combo, 2);
+                    assert_eq!(game.selected, 2);
+
+                    // Move 3: clears a 3rd line, refills the tray cleanly, and leaves starter blocks (no free All-Clear).
+                    game.cursor_x = setup.guided_moves[2].0;
+                    game.cursor_y = setup.guided_moves[2].1;
+                    assert!(
+                        game.can_place_active(),
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 3 invalid at {:?}",
+                        setup.guided_moves[2]
+                    );
+                    let out3 = game.place_active().expect("move 3 should succeed");
+                    assert_eq!(out3.lines_cleared, 1);
+                    assert!(
+                        !out3.all_clear,
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) move 3 should not hand out a free All-Clear"
+                    );
+                    assert_eq!(out3.new_combo, 3);
+                    assert!(out3.refilled_tray);
+                    assert!(!out3.game_over);
+                    assert!(
+                        (2..=6).contains(&game.board.occupied_count()),
+                        "tpl {tpl_idx} ({flip_x},{flip_y}) left {} blocks",
+                        game.board.occupied_count()
+                    );
+                }
+            }
+        }
+
+        // Confirm GameState::new across 100 seeds always starts with a glowing 1-line clear ready!
+        for seed in 1u32..=100 {
+            let game = GameState::new(seed * 7919, 0);
+            assert!(!game.game_over);
+            assert!(game.can_place_active());
+            assert_eq!(game.preview_clears().line_count(), 1);
+        }
+    }
+
+    #[test]
+    fn single_food_pure_line_bonus_scoring() {
+        let mut game = GameState::new_empty(55, 0);
+        // Row 0: 7 cells of color 3 (pure row once completed with color 3)
+        // Add bystander at (0, 7) so it is not an All-Clear.
+        for x in 0..7 {
+            game.board.set(x, 0, 3);
+        }
+        game.board.set(0, 7, 1);
+        game.tray = [
+            Some(TrayPiece {
+                piece_id: PIECE_ID_1X1,
+                color: 3,
+            }),
+            Some(TrayPiece {
+                piece_id: PIECE_ID_1X1,
+                color: 4,
+            }),
+            Some(TrayPiece {
+                piece_id: PIECE_ID_1X1,
+                color: 5,
+            }),
+        ];
+        game.selected = 0;
+        game.cursor_x = 7;
+        game.cursor_y = 0;
+
+        let out = game.place_active().unwrap();
+        assert_eq!(out.lines_cleared, 1);
+        assert_eq!(out.pure_lines, 1);
+        assert!(!out.all_clear);
+        assert_eq!(out.new_combo, 1);
+        // 1 placed cell + (100 base + 200 pure bonus) * combo 1 = 301
+        assert_eq!(out.points_gained, 1 + 100 + PURE_LINE_BONUS);
+
+        // Second move: complete a pure column (col 5, all color 4) while combo advances to 2!
+        for y in 0..7 {
+            game.board.set(5, y, 4);
+        }
+        game.selected = 1;
+        game.cursor_x = 5;
+        game.cursor_y = 7;
+        let out2 = game.place_active().unwrap();
+        assert_eq!(out2.lines_cleared, 1);
+        assert_eq!(out2.pure_lines, 1);
+        assert_eq!(out2.rainbow_lines, 0);
+        assert_eq!(out2.new_combo, 2);
+        // 1 placed cell + (100 base + 200 pure bonus) * combo 2 = 601
+        assert_eq!(out2.points_gained, 1 + (100 + PURE_LINE_BONUS) * 2);
+
+        // Third move: complete a full-sampler row containing ALL 7 food types (1..=7, with one repeat) at combo 3!
+        let row_foods = [1u8, 2, 3, 4, 5, 6, 1];
+        for (x, &color) in row_foods.iter().enumerate() {
+            game.board.set(x, 3, color);
+        }
+        game.tray[2] = Some(TrayPiece {
+            piece_id: PIECE_ID_1X1,
+            color: 7,
+        });
+        game.selected = 2;
+        game.cursor_x = 7;
+        game.cursor_y = 3;
+        let out3 = game.place_active().unwrap();
+        assert_eq!(out3.lines_cleared, 1);
+        assert_eq!(out3.pure_lines, 0);
+        assert_eq!(out3.rainbow_lines, 1);
+        assert_eq!(out3.new_combo, 3);
+        // 1 placed cell + (100 base + 200 rainbow bonus) * combo 3 = 901
+        assert_eq!(out3.points_gained, 1 + (100 + RAINBOW_LINE_BONUS) * 3);
     }
 }

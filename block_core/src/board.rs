@@ -149,7 +149,10 @@ impl Board {
     }
 
     /// Places `piece` at `(x, y)`, clears any completed rows and columns simultaneously,
-    /// and returns `(placed_cells, cleared_mask, is_all_clear)`.
+    /// and returns `(placed_cells, cleared_mask, pure_lines, rainbow_lines, is_all_clear)`.
+    ///
+    /// - `pure_lines` counts cleared rows/columns made entirely of 1 matching food type.
+    /// - `rainbow_lines` counts cleared rows/columns containing all `NUM_COLORS` (7) food types.
     ///
     /// Returns `None` without mutating the board if the placement is invalid.
     pub fn place_and_clear(
@@ -157,7 +160,7 @@ impl Board {
         piece: TrayPiece,
         x: i8,
         y: i8,
-    ) -> Option<(u8, ClearMask, bool)> {
+    ) -> Option<(u8, ClearMask, u8, u8, bool)> {
         if !self.can_place(piece.piece_id, x, y) {
             return None;
         }
@@ -174,8 +177,47 @@ impl Board {
 
         let row_bits = self.row_occupancy_bits();
         let cleared = Self::mask_from_row_bits(&row_bits);
+        let mut pure_lines: u8 = 0;
+        let mut rainbow_lines: u8 = 0;
 
         if !cleared.is_empty() {
+            const ALL_FOODS_MASK: u8 = (1u8 << NUM_COLORS) - 1;
+
+            // Classify each completed row and column before clearing.
+            for r in 0..BOARD_SIZE {
+                if ((cleared.rows >> r) & 1) != 0 {
+                    let base = r * BOARD_SIZE;
+                    let mut seen = 0u8;
+                    for c in 0..BOARD_SIZE {
+                        let v = self.cells[base + c];
+                        if (1..=NUM_COLORS).contains(&v) {
+                            seen |= 1u8 << (v - 1);
+                        }
+                    }
+                    if seen.count_ones() == 1 {
+                        pure_lines += 1;
+                    } else if seen == ALL_FOODS_MASK {
+                        rainbow_lines += 1;
+                    }
+                }
+            }
+            for c in 0..BOARD_SIZE {
+                if ((cleared.cols >> c) & 1) != 0 {
+                    let mut seen = 0u8;
+                    for r in 0..BOARD_SIZE {
+                        let v = self.cells[r * BOARD_SIZE + c];
+                        if (1..=NUM_COLORS).contains(&v) {
+                            seen |= 1u8 << (v - 1);
+                        }
+                    }
+                    if seen.count_ones() == 1 {
+                        pure_lines += 1;
+                    } else if seen == ALL_FOODS_MASK {
+                        rainbow_lines += 1;
+                    }
+                }
+            }
+
             for r in 0..BOARD_SIZE {
                 let row_clearing = ((cleared.rows >> r) & 1) != 0;
                 let base = r * BOARD_SIZE;
@@ -194,7 +236,13 @@ impl Board {
         }
 
         let all_clear = !cleared.is_empty() && self.is_empty();
-        Some((def.cells.len() as u8, cleared, all_clear))
+        Some((
+            def.cells.len() as u8,
+            cleared,
+            pure_lines,
+            rainbow_lines,
+            all_clear,
+        ))
     }
 
     /// Returns `true` if every cell on the board is empty (`0`).

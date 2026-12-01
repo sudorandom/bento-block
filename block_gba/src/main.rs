@@ -93,6 +93,7 @@ fn main(mut gba: Gba) -> ! {
     let mut frame_counter: u32 = 1;
     let mut mode = ScreenMode::Title;
     let mut menu_idx: usize = 0;
+    let mut controls_open = false;
     let mut is_new_best = false;
     let mut run_start_best: u32 = save_data.high_score;
     let mut celebrated_new_best = false;
@@ -111,82 +112,101 @@ fn main(mut gba: Gba) -> ! {
         match mode {
             ScreenMode::Title => {
                 fx.update_title_ambient();
-                let has_resume = save_data.active_run.is_some();
-                let item_count = if has_resume { 3 } else { 2 };
-                let bgm_row = item_count - 1;
-
-                if input.is_just_pressed(Button::Up) {
-                    menu_idx = (menu_idx + item_count - 1) % item_count;
-                    audio.play_sfx(Sfx::Move);
-                } else if input.is_just_pressed(Button::Down) {
-                    menu_idx = (menu_idx + 1) % item_count;
-                    audio.play_sfx(Sfx::Move);
-                }
-
-                // Allow Left/Right on the BGM row (or SELECT anywhere on Title) to switch tracks live!
-                if menu_idx == bgm_row && input.is_just_pressed(Button::Left) {
-                    let (t, muted) = audio.step_menu_bgm(-1);
-                    save_data.bgm_track = t;
-                    save_data.bgm_muted = muted;
-                    storage.save(&save_data);
-                    audio.play_sfx(Sfx::Switch);
-                } else if (menu_idx == bgm_row && input.is_just_pressed(Button::Right))
-                    || input.is_just_pressed(Button::Select)
-                {
-                    let (t, muted) = audio.step_menu_bgm(1);
-                    save_data.bgm_track = t;
-                    save_data.bgm_muted = muted;
-                    storage.save(&save_data);
-                    audio.play_sfx(Sfx::Switch);
-                } else if input.is_just_pressed(Button::A) || input.is_just_pressed(Button::Start) {
-                    let seed = frame_counter.wrapping_mul(0x9E37_79B9) ^ save_data.total_games;
-
-                    if has_resume && menu_idx == 0 {
-                        // Continue saved run from SRAM.
-                        if let Some(ref run) = save_data.active_run {
-                            game = GameState::from_saved_run(run, save_data.high_score);
-                        } else {
-                            game = GameState::new(seed, save_data.high_score);
-                        }
-                        fx.reset(game.score);
-                        is_new_best = false;
-                        run_start_best = save_data.high_score;
-                        celebrated_new_best = false;
-                        track_toast_timer = 0;
-                        repeat_x.reset();
-                        repeat_y.reset();
-                        mode = ScreenMode::Playing;
+                if controls_open {
+                    if input.is_just_pressed(Button::A)
+                        || input.is_just_pressed(Button::B)
+                        || input.is_just_pressed(Button::Start)
+                    {
+                        controls_open = false;
                         audio.play_sfx(Sfx::Switch);
-                        renderer.draw_play_static();
-                        renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
-                    } else if (!has_resume && menu_idx == 0) || (has_resume && menu_idx == 1) {
-                        // Start a brand-new run.
-                        game = GameState::new(seed, save_data.high_score);
-                        save_data.snapshot_run(&game);
-                        storage.save(&save_data);
-                        fx.reset(0);
-                        is_new_best = false;
-                        run_start_best = save_data.high_score;
-                        celebrated_new_best = false;
-                        track_toast_timer = 0;
-                        repeat_x.reset();
-                        repeat_y.reset();
-                        mode = ScreenMode::Playing;
-                        audio.play_sfx(Sfx::Switch);
-                        renderer.draw_play_static();
-                        renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
                     } else {
-                        // Cycle BGM track / OFF on title screen.
+                        renderer.draw_controls_overlay(fx.tick);
+                    }
+                } else {
+                    let has_resume = save_data.active_run.is_some();
+                    let item_count = if has_resume { 4 } else { 3 };
+                    let bgm_row = item_count - 2;
+                    let controls_row = item_count - 1;
+
+                    if input.is_just_pressed(Button::Up) {
+                        menu_idx = (menu_idx + item_count - 1) % item_count;
+                        audio.play_sfx(Sfx::Move);
+                    } else if input.is_just_pressed(Button::Down) {
+                        menu_idx = (menu_idx + 1) % item_count;
+                        audio.play_sfx(Sfx::Move);
+                    }
+
+                    // Allow Left/Right on the BGM row (or SELECT anywhere on Title) to switch tracks live!
+                    if menu_idx == bgm_row && input.is_just_pressed(Button::Left) {
+                        let (t, muted) = audio.step_menu_bgm(-1);
+                        save_data.bgm_track = t;
+                        save_data.bgm_muted = muted;
+                        storage.save(&save_data);
+                        audio.play_sfx(Sfx::Switch);
+                    } else if (menu_idx == bgm_row && input.is_just_pressed(Button::Right))
+                        || input.is_just_pressed(Button::Select)
+                    {
                         let (t, muted) = audio.step_menu_bgm(1);
                         save_data.bgm_track = t;
                         save_data.bgm_muted = muted;
                         storage.save(&save_data);
                         audio.play_sfx(Sfx::Switch);
-                    }
-                }
+                    } else if input.is_just_pressed(Button::A)
+                        || input.is_just_pressed(Button::Start)
+                    {
+                        let seed = frame_counter.wrapping_mul(0x9E37_79B9) ^ save_data.total_games;
 
-                if mode == ScreenMode::Title {
-                    renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
+                        if has_resume && menu_idx == 0 {
+                            // Continue saved run from SRAM.
+                            if let Some(ref run) = save_data.active_run {
+                                game = GameState::from_saved_run(run, save_data.high_score);
+                            } else {
+                                game = GameState::new(seed, save_data.high_score);
+                            }
+                            fx.reset(game.score);
+                            is_new_best = false;
+                            run_start_best = save_data.high_score;
+                            celebrated_new_best = false;
+                            track_toast_timer = 0;
+                            repeat_x.reset();
+                            repeat_y.reset();
+                            mode = ScreenMode::Playing;
+                            audio.play_sfx(Sfx::Switch);
+                            renderer.draw_play_static();
+                            renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
+                        } else if (!has_resume && menu_idx == 0) || (has_resume && menu_idx == 1) {
+                            // Start a brand-new run.
+                            game = GameState::new(seed, save_data.high_score);
+                            save_data.snapshot_run(&game);
+                            storage.save(&save_data);
+                            fx.reset(0);
+                            is_new_best = false;
+                            run_start_best = save_data.high_score;
+                            celebrated_new_best = false;
+                            track_toast_timer = 0;
+                            repeat_x.reset();
+                            repeat_y.reset();
+                            mode = ScreenMode::Playing;
+                            audio.play_sfx(Sfx::Switch);
+                            renderer.draw_play_static();
+                            renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
+                        } else if menu_idx == controls_row {
+                            controls_open = true;
+                            audio.play_sfx(Sfx::Switch);
+                            renderer.draw_controls_overlay(fx.tick);
+                        } else {
+                            // Cycle BGM track / OFF on title screen.
+                            let (t, muted) = audio.step_menu_bgm(1);
+                            save_data.bgm_track = t;
+                            save_data.bgm_muted = muted;
+                            storage.save(&save_data);
+                            audio.play_sfx(Sfx::Switch);
+                        }
+                    }
+
+                    if mode == ScreenMode::Title {
+                        renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
+                    }
                 }
             }
 
@@ -236,6 +256,9 @@ fn main(mut gba: Gba) -> ! {
                             .map(|tp| (tp.piece_id, game.cursor_x, game.cursor_y));
 
                         if let Some(outcome) = game.place_active() {
+                            // Keep audio ring buffer fed if a tight-board tray refill took noticeable CPU.
+                            audio.frame();
+
                             let celebrate_now = run_start_best > 0
                                 && !celebrated_new_best
                                 && game.score > run_start_best;
@@ -260,20 +283,12 @@ fn main(mut gba: Gba) -> ! {
                                 is_new_best = true;
                             }
 
-                            if outcome.all_clear {
-                                audio.play_sfx(Sfx::AllClear);
-                            } else if outcome.lines_cleared >= 2 || outcome.new_combo >= 2 {
-                                audio.play_sfx(Sfx::ClearMulti);
-                            } else if outcome.lines_cleared == 1 {
-                                audio.play_sfx(Sfx::Clear1);
-                            } else {
-                                audio.play_sfx(Sfx::Place);
-                            }
-
                             if outcome.game_over {
                                 save_data.record_game_over(&game);
                                 storage.save(&save_data);
+                                audio.pause_bgm();
                                 audio.play_sfx(Sfx::GameOver);
+                                audio.frame();
                                 menu_idx = 0;
                                 mode = ScreenMode::GameOver;
                                 renderer.draw_play_dynamic(&game, &save_data, &fx, 0);
@@ -284,8 +299,22 @@ fn main(mut gba: Gba) -> ! {
                                     fx.tick,
                                 );
                             } else {
+                                if outcome.all_clear {
+                                    audio.play_sfx(Sfx::AllClear);
+                                } else if outcome.lines_cleared >= 2
+                                    || outcome.pure_lines >= 1
+                                    || outcome.rainbow_lines >= 1
+                                    || outcome.new_combo >= 2
+                                {
+                                    audio.play_sfx(Sfx::ClearMulti);
+                                } else if outcome.lines_cleared == 1 {
+                                    audio.play_sfx(Sfx::Clear1);
+                                } else {
+                                    audio.play_sfx(Sfx::Place);
+                                }
                                 save_data.snapshot_run(&game);
                                 storage.save(&save_data);
+                                audio.frame();
                             }
                         } else {
                             fx.trigger_invalid();
@@ -301,94 +330,120 @@ fn main(mut gba: Gba) -> ! {
 
             ScreenMode::Paused => {
                 fx.tick = fx.tick.wrapping_add(1);
-                const PAUSE_ITEMS: usize = 5;
+                if controls_open {
+                    if input.is_just_pressed(Button::A)
+                        || input.is_just_pressed(Button::B)
+                        || input.is_just_pressed(Button::Start)
+                    {
+                        controls_open = false;
+                        audio.play_sfx(Sfx::Switch);
+                        renderer.draw_pause_overlay(&save_data, menu_idx, fx.tick);
+                    } else {
+                        renderer.draw_controls_overlay(fx.tick);
+                    }
+                } else {
+                    const PAUSE_ITEMS: usize = 6;
 
-                if input.is_just_pressed(Button::Up) {
-                    menu_idx = (menu_idx + PAUSE_ITEMS - 1) % PAUSE_ITEMS;
-                    audio.play_sfx(Sfx::Move);
-                } else if input.is_just_pressed(Button::Down) {
-                    menu_idx = (menu_idx + 1) % PAUSE_ITEMS;
-                    audio.play_sfx(Sfx::Move);
-                }
+                    if input.is_just_pressed(Button::Up) {
+                        menu_idx = (menu_idx + PAUSE_ITEMS - 1) % PAUSE_ITEMS;
+                        audio.play_sfx(Sfx::Move);
+                    } else if input.is_just_pressed(Button::Down) {
+                        menu_idx = (menu_idx + 1) % PAUSE_ITEMS;
+                        audio.play_sfx(Sfx::Move);
+                    }
 
-                // Support Left/Right directly on BGM (row 1) and SFX (row 2).
-                if menu_idx == 1 && input.is_just_pressed(Button::Left) {
-                    let (t, muted) = audio.step_menu_bgm(-1);
-                    save_data.bgm_track = t;
-                    save_data.bgm_muted = muted;
-                    storage.save(&save_data);
-                    audio.play_sfx(Sfx::Switch);
-                } else if menu_idx == 1 && input.is_just_pressed(Button::Right) {
-                    let (t, muted) = audio.step_menu_bgm(1);
-                    save_data.bgm_track = t;
-                    save_data.bgm_muted = muted;
-                    storage.save(&save_data);
-                    audio.play_sfx(Sfx::Switch);
-                } else if menu_idx == 2
-                    && (input.is_just_pressed(Button::Left) || input.is_just_pressed(Button::Right))
-                {
-                    save_data.sfx_muted = !save_data.sfx_muted;
-                    audio.set_sfx_muted(save_data.sfx_muted);
-                    storage.save(&save_data);
-                    audio.play_sfx(Sfx::Switch);
-                } else if input.is_just_pressed(Button::B) || input.is_just_pressed(Button::Start) {
-                    repeat_x.reset();
-                    repeat_y.reset();
-                    mode = ScreenMode::Playing;
-                    audio.play_sfx(Sfx::Switch);
-                } else if input.is_just_pressed(Button::A) {
-                    match menu_idx {
-                        0 => {
-                            repeat_x.reset();
-                            repeat_y.reset();
-                            mode = ScreenMode::Playing;
-                            audio.play_sfx(Sfx::Switch);
-                        }
-                        1 => {
-                            let (t, muted) = audio.step_menu_bgm(1);
-                            save_data.bgm_track = t;
-                            save_data.bgm_muted = muted;
-                            storage.save(&save_data);
-                            audio.play_sfx(Sfx::Switch);
-                        }
-                        2 => {
-                            save_data.sfx_muted = !save_data.sfx_muted;
-                            audio.set_sfx_muted(save_data.sfx_muted);
-                            storage.save(&save_data);
-                            audio.play_sfx(Sfx::Switch);
-                        }
-                        3 => {
-                            let seed = frame_counter.wrapping_mul(0x9E37_79B9) ^ game.score;
-                            game = GameState::new(seed, save_data.high_score);
-                            save_data.snapshot_run(&game);
-                            storage.save(&save_data);
-                            fx.reset(0);
-                            is_new_best = false;
-                            run_start_best = save_data.high_score;
-                            celebrated_new_best = false;
-                            track_toast_timer = 0;
-                            repeat_x.reset();
-                            repeat_y.reset();
-                            mode = ScreenMode::Playing;
-                            audio.play_sfx(Sfx::Switch);
-                            renderer.draw_play_static();
-                            renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
-                        }
-                        _ => {
-                            save_data.snapshot_run(&game);
-                            storage.save(&save_data);
-                            fx.reset(0);
-                            menu_idx = 0;
-                            mode = ScreenMode::Title;
-                            audio.play_sfx(Sfx::Switch);
-                            renderer.draw_title_static();
-                            renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
+                    // Support Left/Right directly on BGM (row 2) and SFX (row 3).
+                    if menu_idx == 2 && input.is_just_pressed(Button::Left) {
+                        let (t, muted) = audio.step_menu_bgm(-1);
+                        save_data.bgm_track = t;
+                        save_data.bgm_muted = muted;
+                        storage.save(&save_data);
+                        audio.play_sfx(Sfx::Switch);
+                    } else if menu_idx == 2 && input.is_just_pressed(Button::Right) {
+                        let (t, muted) = audio.step_menu_bgm(1);
+                        save_data.bgm_track = t;
+                        save_data.bgm_muted = muted;
+                        storage.save(&save_data);
+                        audio.play_sfx(Sfx::Switch);
+                    } else if menu_idx == 3
+                        && (input.is_just_pressed(Button::Left)
+                            || input.is_just_pressed(Button::Right))
+                    {
+                        save_data.sfx_muted = !save_data.sfx_muted;
+                        audio.set_sfx_muted(save_data.sfx_muted);
+                        storage.save(&save_data);
+                        audio.play_sfx(Sfx::Switch);
+                    } else if input.is_just_pressed(Button::B)
+                        || input.is_just_pressed(Button::Start)
+                    {
+                        repeat_x.reset();
+                        repeat_y.reset();
+                        mode = ScreenMode::Playing;
+                        audio.play_sfx(Sfx::Switch);
+                    } else if input.is_just_pressed(Button::A) {
+                        match menu_idx {
+                            0 => {
+                                repeat_x.reset();
+                                repeat_y.reset();
+                                mode = ScreenMode::Playing;
+                                audio.play_sfx(Sfx::Switch);
+                            }
+                            1 => {
+                                controls_open = true;
+                                audio.play_sfx(Sfx::Switch);
+                                renderer.draw_controls_overlay(fx.tick);
+                            }
+                            2 => {
+                                let (t, muted) = audio.step_menu_bgm(1);
+                                save_data.bgm_track = t;
+                                save_data.bgm_muted = muted;
+                                storage.save(&save_data);
+                                audio.play_sfx(Sfx::Switch);
+                            }
+                            3 => {
+                                save_data.sfx_muted = !save_data.sfx_muted;
+                                audio.set_sfx_muted(save_data.sfx_muted);
+                                storage.save(&save_data);
+                                audio.play_sfx(Sfx::Switch);
+                            }
+                            4 => {
+                                let seed = frame_counter.wrapping_mul(0x9E37_79B9) ^ game.score;
+                                game = GameState::new(seed, save_data.high_score);
+                                save_data.snapshot_run(&game);
+                                storage.save(&save_data);
+                                fx.reset(0);
+                                is_new_best = false;
+                                run_start_best = save_data.high_score;
+                                celebrated_new_best = false;
+                                track_toast_timer = 0;
+                                repeat_x.reset();
+                                repeat_y.reset();
+                                mode = ScreenMode::Playing;
+                                audio.play_sfx(Sfx::Switch);
+                                renderer.draw_play_static();
+                                renderer.draw_play_dynamic(
+                                    &game,
+                                    &save_data,
+                                    &fx,
+                                    track_toast_timer,
+                                );
+                            }
+                            _ => {
+                                save_data.snapshot_run(&game);
+                                storage.save(&save_data);
+                                fx.reset(0);
+                                menu_idx = 0;
+                                mode = ScreenMode::Title;
+                                audio.play_sfx(Sfx::Switch);
+                                renderer.draw_title_static();
+                                renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
+                            }
                         }
                     }
-                }
 
-                if mode == ScreenMode::Paused {
-                    renderer.draw_pause_overlay(&save_data, menu_idx, fx.tick);
+                    if mode == ScreenMode::Paused && !controls_open {
+                        renderer.draw_pause_overlay(&save_data, menu_idx, fx.tick);
+                    }
                 }
             }
 
@@ -404,6 +459,7 @@ fn main(mut gba: Gba) -> ! {
                     menu_idx = 0;
                     fx.reset(0);
                     mode = ScreenMode::Title;
+                    audio.resume_bgm();
                     audio.play_sfx(Sfx::Switch);
                     renderer.draw_title_static();
                     renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
@@ -421,6 +477,7 @@ fn main(mut gba: Gba) -> ! {
                         repeat_x.reset();
                         repeat_y.reset();
                         mode = ScreenMode::Playing;
+                        audio.resume_bgm();
                         audio.play_sfx(Sfx::Switch);
                         renderer.draw_play_static();
                         renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
@@ -428,6 +485,7 @@ fn main(mut gba: Gba) -> ! {
                         menu_idx = 0;
                         fx.reset(0);
                         mode = ScreenMode::Title;
+                        audio.resume_bgm();
                         audio.play_sfx(Sfx::Switch);
                         renderer.draw_title_static();
                         renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
@@ -435,7 +493,9 @@ fn main(mut gba: Gba) -> ! {
                 }
 
                 if mode == ScreenMode::GameOver {
-                    renderer.draw_play_dynamic(&game, &save_data, &fx, 0);
+                    if fx.clear_anim.is_active() || fx.displayed_score != game.score {
+                        renderer.draw_play_dynamic(&game, &save_data, &fx, 0);
+                    }
                     renderer.draw_gameover_overlay(&game, is_new_best, menu_idx, fx.tick);
                 }
             }
@@ -443,7 +503,7 @@ fn main(mut gba: Gba) -> ! {
 
         // Render frame and mix audio cleanly at locked 60 FPS (`commit()` waits for VBlank).
         let mut frame = gfx.frame();
-        renderer.show(&mut frame, mode, &game, &fx);
+        renderer.show(&mut frame, mode, controls_open, &game, &fx);
         audio.frame();
         frame.commit();
     }

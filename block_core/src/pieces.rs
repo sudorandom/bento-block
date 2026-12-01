@@ -19,10 +19,22 @@ pub struct TrayPiece {
 pub const PIECE_ID_1X1: u8 = 0;
 pub const PIECE_ID_1X2: u8 = 1;
 pub const PIECE_ID_2X1: u8 = 2;
+pub const PIECE_ID_1X3: u8 = 3;
+pub const PIECE_ID_3X1: u8 = 4;
+pub const PIECE_ID_1X4: u8 = 5;
+pub const PIECE_ID_4X1: u8 = 6;
 pub const PIECE_ID_1X5: u8 = 7;
 pub const PIECE_ID_5X1: u8 = 8;
 pub const PIECE_ID_2X2: u8 = 9;
 pub const PIECE_ID_3X3: u8 = 10;
+pub const PIECE_ID_SMALL_L_BL: u8 = 13;
+pub const PIECE_ID_SMALL_L_BR: u8 = 14;
+pub const PIECE_ID_SMALL_L_TL: u8 = 15;
+pub const PIECE_ID_SMALL_L_TR: u8 = 16;
+pub const PIECE_ID_T_UP: u8 = 21;
+pub const PIECE_ID_T_DOWN: u8 = 22;
+pub const PIECE_ID_T_LEFT: u8 = 23;
+pub const PIECE_ID_T_RIGHT: u8 = 24;
 
 /// Small rescue piece IDs tried when a nearly full board rejects normal candidate hands.
 pub const SMALL_RESCUE_IDS: [u8; 4] = [PIECE_ID_1X1, PIECE_ID_1X2, PIECE_ID_2X1, PIECE_ID_2X2];
