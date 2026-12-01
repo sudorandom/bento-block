@@ -2,6 +2,13 @@
 
 A Cozy Pastel Retro block-puzzle game built in Rust with `agb` for Game Boy Advance emulators and real GBA hardware.
 
+## Download
+
+- **[Download `bento-block.gba` (Latest Release)](https://github.com/sudorandom/bento-block/releases/latest/download/bento-block.gba)** ([SHA-256](https://github.com/sudorandom/bento-block/releases/latest/download/bento-block.gba.sha256))
+- [View release notes and all releases](https://github.com/sudorandom/bento-block/releases/latest)
+
+Load `bento-block.gba` in any GBA emulator (mGBA, RetroArch, OpenEmu, Delta) or copy it to a flashcart or handheld like an R36S.
+
 ## Screenshots
 
 | Title Screen | Active Gameplay |
