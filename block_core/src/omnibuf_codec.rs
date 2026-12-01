@@ -533,8 +533,8 @@ fn decode_saved_run(bytes: &[u8]) -> Option<SavedRun> {
                 let count = ar.read_varint()? as usize;
                 for idx in 0..count {
                     let elem = ar.read_len_slice()?;
-                    if idx < TRAY_SIZE {
-                        run.tray[idx] = decode_tray_slot(elem)?;
+                    if let Some(slot) = run.tray.get_mut(idx) {
+                        *slot = decode_tray_slot(elem)?;
                     }
                 }
             }
