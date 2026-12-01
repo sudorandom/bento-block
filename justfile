@@ -33,7 +33,7 @@ build:
 
 # Package and verify release GBA ROM (bento-block.gba)
 rom: build
-    agb-gbafix {{elf}} -t BENTOBLOCK -c ABBE -m 01 -o {{rom}}
+    agb-gbafix {{elf}} -p -t BENTOBLOCK -c ABBE -m 01 -o {{rom}}
     python3 tools/verify_rom_header.py {{rom}}
 
 # Build ROM and launch in mGBA

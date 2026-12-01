@@ -97,7 +97,7 @@ jobs:
       - name: Package & verify bento-block.gba
         run: |
           agb-gbafix block_gba/target/thumbv4t-none-eabi/release/block_gba \
-            -t BENTOBLOCK -c ABBE -m 01 -o bento-block.gba
+            -p -t BENTOBLOCK -c ABBE -m 01 -o bento-block.gba
           python3 tools/verify_rom_header.py bento-block.gba
           ls -lh bento-block.gba
 
