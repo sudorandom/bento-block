@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package bento.v1;
+
+// A single polyomino piece sitting in one of the 3 side-tray slots.
+message TrayPiece {
+  uint32 piece_id = 1;
+  uint32 color = 2;
+}
+
+// One slot in the 3-piece tray (empty when `piece` is absent).
+message TraySlot {
+  TrayPiece piece = 1;
+}
+
+// Snapshot of an in-progress run for mid-game SRAM resume.
+message SavedRun {
+  // 64 bytes representing the 8x8 board in row-major order (0 = empty, 1..7 = color).
+  bytes board_cells = 1;
+  // Up to 3 tray slots (index 0..2).
+  repeated TraySlot tray = 2;
+  uint32 selected = 3;
+  sint32 cursor_x = 4;
+  sint32 cursor_y = 5;
+  uint32 score = 6;
+  uint32 combo = 7;
+  uint32 streak_grace = 8;
+  uint32 lines_cleared = 9;
+  uint32 max_combo = 10;
+  uint32 pieces_placed = 11;
+  uint32 rng_state = 12;
+}
+
+// Top-level cartridge save stored as an OmniBuf packet inside GBA SRAM.
+message SaveData {
+  uint32 version = 1;
+  uint32 high_score = 2;
+  uint32 total_games = 3;
+  uint32 total_lines = 4;
+  uint32 best_combo = 5;
+  uint32 bgm_track = 6;
+  bool bgm_muted = 7;
+  bool sfx_muted = 8;
+  SavedRun active_run = 9;
+}
