@@ -2139,879 +2139,1140 @@ def one_pole_lowpass(samples: List[float], cutoff_hz: float, circular: bool = Fa
     return out
 
 
+class LofiTrackBuilder:
+    """Fast, band-limited circular lo-fi chiptune synthesizer for 32-bar GBA tracks."""
+
+    def __init__(self, step_samples: int, num_bars: int, seed: int) -> None:
+        self.step_samples = step_samples
+        self.num_bars = num_bars
+        self.num_steps = num_bars * 16
+        self.total_samples = self.num_steps * step_samples
+        self.buf = [0.0] * self.total_samples
+        self.rng = LCG(seed)
+
+    def add_rhodes_chords(
+        self,
+        chords: Sequence[Tuple[int, int, Sequence[int]]],
+        amp: float = 0.078,
+        decay_rate: float = 1.45,
+        strum_sec: float = 0.008,
+        tine_amp: float = 0.14,
+        release_sec: float = 0.20,
+    ) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
+        for step, dur_steps, notes in chords:
+            base_start = step * step_s
+            dur_sec = dur_steps * step_s / sr
+            note_len = int((dur_sec + release_sec) * sr)
+            amp_v = amp / math.sqrt(max(1.0, len(notes) / 4.0))
+            inv_rel = 1.0 / max(release_sec, 1e-4)
+            for v_idx, midi in enumerate(notes):
+                freq = midi_to_hz(midi)
+                strum = int(v_idx * strum_sec * sr)
+                w1 = two_pi * freq / sr
+                w2 = 2.0 * w1
+                w3 = 3.0 * w1
+                start = (base_start + strum) % total
+                for n in range(note_len):
+                    t = n / sr
+                    att = 1.0 if t >= 0.012 else (t / 0.012)
+                    dec = exp(-t * decay_rate)
+                    rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                    env = att * dec * rel
+                    if env <= 5e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    bell = exp(-t * 14.0) * tine_amp
+                    s = sin(w1 * n) + 0.17 * sin(w2 * n) + (0.035 + bell) * sin(w3 * n)
+                    buf[(start + n) % total] += s * env * amp_v
+
+    def add_pad_chords(
+        self,
+        pads: Sequence[Tuple[int, int, Sequence[int]]],
+        amp: float = 0.058,
+        attack_sec: float = 0.11,
+        release_sec: float = 0.34,
+    ) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        sin = math.sin
+        two_pi = 2.0 * math.pi
+        inv_att = 1.0 / max(attack_sec, 1e-4)
+        inv_rel = 1.0 / max(release_sec, 1e-4)
+        for step, dur_steps, notes in pads:
+            base_start = (step * step_s) % total
+            dur_sec = dur_steps * step_s / sr
+            note_len = int((dur_sec + release_sec) * sr)
+            amp_v = amp / math.sqrt(max(1.0, len(notes) / 4.0))
+            for midi in notes:
+                freq = midi_to_hz(midi)
+                w1 = two_pi * freq / sr
+                w2 = 2.0 * w1
+                w3 = 3.0 * w1
+                for n in range(note_len):
+                    t = n / sr
+                    att = 1.0 if t >= attack_sec else (t * inv_att)
+                    rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                    env = att * rel
+                    if env <= 4e-4:
+                        continue
+                    s = 0.86 * sin(w1 * n) + 0.10 * sin(w2 * n) - 0.05 * sin(w3 * n)
+                    buf[(base_start + n) % total] += s * env * amp_v
+
+    def add_bass(
+        self,
+        notes: Sequence[Tuple[int, int, int]],
+        amp: float = 0.23,
+        decay_rate: float = 1.5,
+        warm_sub: bool = False,
+    ) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
+        rel_sec = 0.09 if warm_sub else 0.07
+        inv_rel = 1.0 / rel_sec
+        for step, dur_steps, midi in notes:
+            start = (step * step_s) % total
+            dur_sec = dur_steps * step_s / sr
+            note_len = int((dur_sec + rel_sec) * sr)
+            freq = midi_to_hz(midi)
+            w1 = two_pi * freq / sr
+            w2 = 2.0 * w1
+            w3 = 3.0 * w1
+            for n in range(note_len):
+                t = n / sr
+                att = 1.0 if t >= 0.014 else (t / 0.014)
+                dec = exp(-t * decay_rate)
+                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                env = att * dec * rel
+                if env <= 5e-4:
+                    if t > 0.02:
+                        break
+                    continue
+                if warm_sub:
+                    s = 0.90 * sin(w1 * n) + 0.10 * sin(w2 * n)
+                else:
+                    s = 0.84 * sin(w1 * n) + 0.15 * sin(w2 * n) - 0.07 * sin(w3 * n)
+                buf[(start + n) % total] += s * env * amp
+
+    def add_lead(
+        self,
+        notes: Sequence[Tuple[int, int, int]],
+        style: str = "musicbox",
+        amp: float = 0.145,
+        echo_steps: int = 3,
+        echo_gain: float = 0.25,
+    ) -> None:
+        """
+        Styles:
+          - 'musicbox': warm 25% pulse / music-box blend
+          - 'marimba': woody nylon/marimba pluck
+          - 'celesta': sparkling glassy bell
+          - 'flute': airy velvet countermelody with gentle delayed vibrato
+          - 'cafe_bell': bright playful 25% pulse + bell glint
+        """
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        echo_off = echo_steps * step_s
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
+
+        for step, dur_steps, midi in notes:
+            start = (step * step_s) % total
+            dur_sec = dur_steps * step_s / sr
+            rel_sec = 0.24 if style in ("celesta", "flute") else 0.15
+            note_len = int((dur_sec + rel_sec) * sr)
+            inv_rel = 1.0 / rel_sec
+            freq = midi_to_hz(midi)
+            w1 = two_pi * freq / sr
+            phase = 0.0
+            for n in range(note_len):
+                t = n / sr
+                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                if style == "flute":
+                    att = 1.0 if t >= 0.032 else (t / 0.032)
+                    dec = exp(-t * 1.15)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.05:
+                            break
+                        continue
+                    vib = 1.0 + (0.0055 * sin(two_pi * 5.2 * t) if t > 0.14 else 0.0)
+                    phase += w1 * vib
+                    s = (0.86 * sin(phase) + 0.12 * sin(2.0 * phase) + 0.04 * sin(3.0 * phase)) * env
+                elif style == "marimba":
+                    att = 1.0 if t >= 0.004 else (t / 0.004)
+                    dec = exp(-t * 4.2)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    wood = exp(-t * 28.0) * 0.22
+                    s = (0.82 * sin(w1 * n) + 0.15 * sin(2.0 * w1 * n) + wood * sin(3.98 * w1 * n)) * env
+                elif style == "celesta":
+                    att = 1.0 if t >= 0.008 else (t / 0.008)
+                    dec = exp(-t * 2.5)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    spark = exp(-t * 15.0) * 0.16
+                    s = (0.84 * sin(w1 * n) + 0.18 * sin(2.0 * w1 * n) + (0.04 + spark) * sin(3.0 * w1 * n)) * env
+                elif style == "cafe_bell":
+                    att = 1.0 if t >= 0.005 else (t / 0.005)
+                    dec = exp(-t * 3.5)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    bell = exp(-t * 22.0) * 0.20
+                    s = (
+                        0.70 * sin(w1 * n)
+                        + (0.32 + bell) * sin(2.0 * w1 * n)
+                        + 0.13 * sin(3.0 * w1 * n)
+                        + 0.04 * sin(5.0 * w1 * n)
+                    ) * env
+                else:  # musicbox
+                    att = 1.0 if t >= 0.007 else (t / 0.007)
+                    dec = exp(-t * 2.9)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    s = (
+                        0.78 * sin(w1 * n)
+                        + 0.27 * sin(2.0 * w1 * n)
+                        + 0.10 * sin(3.0 * w1 * n)
+                        + 0.04 * sin(4.0 * w1 * n)
+                    ) * env
+                val = s * amp
+                buf[(start + n) % total] += val
+                if echo_gain > 0.0:
+                    buf[(start + echo_off + n) % total] += val * echo_gain
+
+    def add_arp_bars(
+        self,
+        bar_notes: Sequence[Tuple[int, Sequence[int]]],
+        amp: float = 0.052,
+        step_inc: int = 2,
+        decay_rate: float = 6.5,
+    ) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
+        note_len = int(0.42 * sr)
+        for bar_idx, notes in bar_notes:
+            for i, midi in enumerate(notes):
+                if midi <= 0:
+                    continue
+                start = ((bar_idx * 16 + i * step_inc) * step_s) % total
+                freq = midi_to_hz(midi)
+                w1 = two_pi * freq / sr
+                w2 = 2.0 * w1
+                w3 = 3.0 * w1
+                for n in range(note_len):
+                    t = n / sr
+                    env = (1.0 if t >= 0.004 else (t / 0.004)) * exp(-t * decay_rate)
+                    if env <= 5e-4:
+                        if t > 0.01:
+                            break
+                        continue
+                    s = 0.82 * sin(w1 * n) + 0.16 * sin(w2 * n) + 0.07 * sin(w3 * n) * exp(-t * 15.0)
+                    buf[(start + n) % total] += s * env * amp
+
+    def add_kick(self, steps: Sequence[Tuple[int, float]], f_base: float = 46.0, f_punch: float = 70.0, amp: float = 0.21) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        kick_len = int(0.095 * sr)
+        wave_k = []
+        phase = 0.0
+        for n in range(kick_len):
+            t = n / sr
+            f = f_base + f_punch * math.exp(-t * 36.0)
+            phase += 2.0 * math.pi * f / sr
+            env = min(1.0, t / 0.003) * math.exp(-t * 28.0)
+            wave_k.append(math.sin(phase) * env * amp)
+        for st, g in steps:
+            base = (st * step_s) % total
+            for n, v in enumerate(wave_k):
+                buf[(base + n) % total] += v * g
+
+    def add_snare(self, steps: Sequence[Tuple[int, float]], tone_hz: float = 290.0, lp_coeff: float = 0.30, amp: float = 0.075) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        snare_len = int(0.068 * sr)
+        rng = self.rng
+        for st, g in steps:
+            base = (st * step_s) % total
+            lp = 0.0
+            for n in range(snare_len):
+                t = n / sr
+                noise = rng.next_float()
+                lp += lp_coeff * (noise - lp)
+                wood = math.sin(2.0 * math.pi * tone_hz * t) * math.exp(-t * 82.0)
+                env = min(1.0, t / 0.0025) * math.exp(-t * 46.0)
+                buf[(base + n) % total] += (lp * amp + wood * (amp * 0.72)) * env * g
+
+    def add_rim(self, steps: Sequence[Tuple[int, float]], amp: float = 0.068) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        rim_len = int(0.032 * sr)
+        rng = self.rng
+        for st, g in steps:
+            base = (st * step_s) % total
+            for n in range(rim_len):
+                t = n / sr
+                env = min(1.0, t / 0.0015) * math.exp(-t * 110.0)
+                tone = 0.65 * math.sin(2.0 * math.pi * 540.0 * t) + 0.35 * math.sin(2.0 * math.pi * 1120.0 * t)
+                click = rng.next_float() * math.exp(-t * 220.0) * 0.24
+                buf[(base + n) % total] += (tone + click) * env * amp * g
+
+    def add_hat_or_shaker(
+        self,
+        steps: Sequence[Tuple[int, float, int]],
+        length_sec: float = 0.030,
+        hp_coeff: float = 0.62,
+        decay_rate: float = 95.0,
+    ) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        h_len = int(length_sec * sr)
+        rng = self.rng
+        for st, accent, swing_px in steps:
+            base = (st * step_s + swing_px) % total
+            prev = 0.0
+            for n in range(h_len):
+                t = n / sr
+                w = rng.next_float()
+                hp = w - hp_coeff * prev
+                prev = w
+                env = min(1.0, t / 0.003) * math.exp(-t * decay_rate)
+                buf[(base + n) % total] += hp * env * accent
+
+    def master(self, cutoff_hz: float = 4200.0) -> List[float]:
+        buf = one_pole_lowpass(self.buf, cutoff_hz=cutoff_hz, circular=True)
+        buf = [math.tanh(x * 1.12) for x in buf]
+        peak = max(abs(x) for x in buf) or 1.0
+        scale = 0.90 / peak
+        return [x * scale for x in buf]
+
+
 def generate_bgm_sunbeam() -> List[float]:
     """
-    Track 0 ("SUNBEAM"): 8-bar cozy lo-fi chiptune track (~16.55s at ~116 BPM, exact circular wrap).
-    Progression:
-      A: Fmaj7 | Em7 | Dm7 | Cmaj7
-      B: Fmaj7 | Em7 | Am9 | G13sus4 -> G7
+    Track 0 ("SUNBEAM"): 32-bar cozy lo-fi chiptune suite (~66.2s at 116 BPM, A -> A' -> B -> C).
+      A  (bars  0-7):  Fmaj7 | Em7 | Dm7 | Cmaj7 | Fmaj7 | Em7 | Am9 | G13sus4->G7
+      A' (bars  8-15): Richer voicings + airy flute countermelody + drum pickup fill
+      B  (bars 16-23): Contrasting Am9 | G6 | Fmaj7 | Em7 | Dm9 | Em7 | Fmaj7 | G13sus4->G7
+                       Stripped-back rim groove + twinkling celesta arpeggios -> warm build
+      C  (bars 24-31): Radiant high-register peak with lush pad + layered flute/music-box climax
     """
-    step_samples = 2348  # 1/16 note (~0.1293s -> 115.99 BPM)
-    num_steps = 8 * 16   # 128 sixteenth notes
-    total_samples = num_steps * step_samples
-    buf = [0.0] * total_samples
-    rng = LCG(4207)
+    tb = LofiTrackBuilder(step_samples=2348, num_bars=32, seed=4207)
 
-    def add_circular(start_idx: int, idx_offset: int, val: float) -> None:
-        buf[(start_idx + idx_offset) % total_samples] += val
+    # Chord voicing helpers
+    Fmaj7 = [53, 57, 60, 64]
+    Fmaj9 = [53, 57, 60, 64, 67]
+    Em7   = [52, 55, 59, 62]
+    Em9   = [52, 55, 59, 62, 66]
+    Dm7   = [50, 53, 57, 60]
+    Dm9   = [50, 53, 57, 60, 64]
+    Cmaj7 = [48, 52, 55, 59]
+    Cmaj9 = [48, 52, 55, 59, 62]
+    Am9   = [45, 52, 55, 59, 60]
+    G6    = [43, 50, 55, 59, 64]
+    G13s  = [43, 50, 53, 57, 60]
+    G7    = [43, 50, 53, 59]
+    G13   = [43, 50, 53, 59, 64]
 
-    # 1. Warm Rhodes / Lo-Fi Electric Piano Chords
-    #    (step_start, duration_steps, midi_notes)
-    chords = [
-        # Bar 1: Fmaj7
-        (0,  10, [53, 57, 60, 64]),
-        (10,  6, [53, 57, 60, 64]),
-        # Bar 2: Em7
-        (16, 10, [52, 55, 59, 62]),
-        (26,  6, [52, 55, 59, 62]),
-        # Bar 3: Dm7
-        (32, 10, [50, 53, 57, 60]),
-        (42,  6, [50, 53, 57, 60]),
-        # Bar 4: Cmaj7
-        (48, 12, [48, 52, 55, 59]),
-        (60,  4, [48, 52, 55, 59, 62]),
-        # Bar 5: Fmaj7
-        (64, 10, [53, 57, 60, 64]),
-        (74,  6, [53, 57, 60, 64, 67]),
-        # Bar 6: Em7
-        (80, 10, [52, 55, 59, 62]),
-        (90,  6, [52, 55, 59, 64]),
-        # Bar 7: Am9
-        (96, 12, [45, 52, 55, 59, 60]),
-        (108, 4, [45, 52, 55, 59]),
-        # Bar 8: G13sus4 -> G7
-        (112, 8, [43, 50, 53, 57, 60]),
-        (120, 8, [43, 50, 53, 59]),
+    chords: List[Tuple[int, int, Sequence[int]]] = []
+    # Section A (bars 0-7)
+    sec_a_chords = [
+        (0, Fmaj7, Fmaj7), (1, Em7, Em7), (2, Dm7, Dm7), (3, Cmaj7, Cmaj9),
+        (4, Fmaj7, Fmaj9), (5, Em7, Em7), (6, Am9, Am9), (7, G13s, G7),
     ]
+    for b, c1, c2 in sec_a_chords:
+        base = b * 16
+        if b == 7:
+            chords += [(base, 8, c1), (base + 8, 8, c2)]
+        else:
+            chords += [(base, 10, c1), (base + 10, 6, c2)]
+    # Section A' (bars 8-15): richer jazz extensions & syncopated push
+    sec_ap_chords = [
+        (8, Fmaj9, Fmaj7), (9, Em7, Em9), (10, Dm9, Dm7), (11, Cmaj9, Cmaj7),
+        (12, Fmaj9, Fmaj7), (13, Em7, Am9), (14, Dm9, Dm7), (15, G13s, G13),
+    ]
+    for b, c1, c2 in sec_ap_chords:
+        base = b * 16
+        if b in (13, 15):
+            chords += [(base, 8, c1), (base + 8, 8, c2)]
+        else:
+            chords += [(base, 6, c1), (base + 6, 4, c2), (base + 10, 6, c1)]
+    # Section B (bars 16-23): contrasting reflective bridge in A minor -> C
+    sec_b_chords = [
+        (16, Am9), (17, G6), (18, Fmaj9), (19, Em7),
+        (20, Dm9), (21, Em7), (22, Fmaj9), (23, G13s),
+    ]
+    for b, c1 in sec_b_chords:
+        base = b * 16
+        if b == 23:
+            chords += [(base, 8, G13s), (base + 8, 8, G7)]
+        else:
+            chords += [(base, 12, c1), (base + 12, 4, c1)]
+    # Section C (bars 24-31): radiant peak
+    sec_c_chords = [
+        (24, Fmaj9, Fmaj7), (25, Em9, Em7), (26, Dm9, Dm7), (27, Cmaj9, Cmaj7),
+        (28, Fmaj9, G13), (29, Em7, Am9), (30, Dm9, G13s), (31, Cmaj9, G7),
+    ]
+    for b, c1, c2 in sec_c_chords:
+        base = b * 16
+        if b >= 28:
+            chords += [(base, 8, c1), (base + 8, 8, c2)]
+        else:
+            chords += [(base, 10, c1), (base + 10, 6, c2)]
+    tb.add_rhodes_chords(chords, amp=0.076, decay_rate=1.35)
 
-    for step, dur_steps, notes in chords:
-        base_start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.22) * SAMPLE_RATE)
-        amp_per_voice = 0.085 / math.sqrt(len(notes) / 4.0)
-        for v_idx, midi in enumerate(notes):
-            freq = midi_to_hz(midi)
-            strum = int(v_idx * 0.009 * SAMPLE_RATE)
-            w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-            for n in range(note_len):
-                t = n / SAMPLE_RATE
-                # Soft attack (14ms), gentle warm decay, smooth release after dur_sec
-                att = min(1.0, t / 0.014)
-                decay = math.exp(-t * 1.35)
-                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.22)
-                env = att * decay * rel
-                if env <= 1e-4:
-                    continue
-                # Warm Rhodes timbre: pure fundamental + soft 2nd & subtle bell 3rd
-                bell = math.exp(-t * 12.0) * 0.14
-                sample = (
-                    math.sin(w1 * n)
-                    + 0.17 * math.sin(2.0 * w1 * n)
-                    + (0.04 + bell) * math.sin(3.0 * w1 * n)
-                )
-                add_circular(base_start + strum, n, sample * env * amp_per_voice)
+    # Warm pad bloom during Bridge (B) & Climax (C)
+    pads = [
+        (16 * 16, 16, [57, 60, 64, 67]), (17 * 16, 16, [55, 59, 62, 64]),
+        (18 * 16, 16, [53, 57, 60, 64]), (19 * 16, 16, [52, 55, 59, 62]),
+        (20 * 16, 16, [50, 53, 57, 60]), (21 * 16, 16, [52, 55, 59, 62]),
+        (22 * 16, 16, [53, 57, 60, 64]), (23 * 16, 16, [55, 59, 62, 65]),
+        (24 * 16, 16, [53, 57, 60, 64]), (25 * 16, 16, [52, 55, 59, 62]),
+        (26 * 16, 16, [50, 53, 57, 60]), (27 * 16, 16, [48, 52, 55, 59]),
+        (28 * 16, 16, [53, 57, 60, 64]), (29 * 16, 16, [52, 55, 57, 60]),
+        (30 * 16, 16, [50, 53, 57, 60]), (31 * 16, 16, [48, 52, 55, 59]),
+    ]
+    tb.add_pad_chords(pads, amp=0.034)
 
-    # 2. Warm Deep Triangle/Sine Walking Bass
-    bass_notes = [
-        # Bar 1 (F)
+    # Walking Bass (32 bars, varied per section)
+    bass: List[Tuple[int, int, int]] = []
+    # A (0-7)
+    bass_a = [
         (0, 6, 41), (6, 4, 41), (10, 4, 45), (14, 2, 43),
-        # Bar 2 (E)
         (16, 6, 40), (22, 4, 40), (26, 4, 43), (30, 2, 40),
-        # Bar 3 (D)
         (32, 6, 38), (38, 4, 38), (42, 4, 41), (46, 2, 38),
-        # Bar 4 (C)
         (48, 8, 36), (56, 4, 43), (60, 4, 40),
-        # Bar 5 (F)
         (64, 6, 41), (70, 4, 41), (74, 4, 45), (78, 2, 48),
-        # Bar 6 (E)
         (80, 6, 40), (86, 4, 40), (90, 4, 47), (94, 2, 43),
-        # Bar 7 (A)
         (96, 6, 45), (102, 4, 45), (106, 4, 40), (110, 2, 43),
-        # Bar 8 (G)
         (112, 6, 43), (118, 4, 43), (122, 4, 38), (126, 2, 40),
     ]
-    for step, dur_steps, midi in bass_notes:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.08) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.015)
-            decay = math.exp(-t * 1.4)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.08)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            # Warm triangle approximation (odd harmonics softly rolled off) + subtle 2nd
-            sample = (
-                0.85 * math.sin(w1 * n)
-                + 0.14 * math.sin(2.0 * w1 * n)
-                - 0.07 * math.sin(3.0 * w1 * n)
-            )
-            add_circular(start, n, sample * env * 0.24)
-
-    # 3. Cozy Pentatonic Music-Box / Soft Pulse Melody + Gentle 3-sixteenth Echo!
-    melody = [
-        # Bar 1 (Fmaj7): warm opening phrase
-        (2,  4, 72), (6,  2, 74), (8,  4, 76), (12, 4, 79),
-        # Bar 2 (Em7): gentle answer
-        (18, 4, 76), (22, 2, 74), (24, 6, 72), (30, 2, 69),
-        # Bar 3 (Dm7): cozy bounce
-        (32, 4, 72), (36, 2, 74), (38, 4, 76), (42, 4, 74),
-        # Bar 4 (Cmaj7): calm rest
-        (48, 8, 72), (58, 4, 67),
-        # Bar 5 (Fmaj7): brighter B-section lift
-        (64, 4, 76), (68, 2, 79), (70, 4, 81), (74, 4, 79), (78, 2, 76),
-        # Bar 6 (Em7): floating descent
-        (80, 4, 79), (84, 4, 76), (88, 6, 74),
-        # Bar 7 (Am9): cozy nostalgic sigh
-        (96, 4, 72), (100, 2, 74), (102, 4, 76), (106, 4, 72), (110, 2, 69),
-        # Bar 8 (G13sus4 -> G7): gentle turnaround back to bar 1
-        (112, 6, 74), (118, 4, 72), (122, 4, 71),
+    bass.extend(bass_a)
+    # A' (8-15): livelier walking bass with melodic approaches
+    bass_ap = [
+        (128, 6, 41), (134, 4, 45), (138, 4, 48), (142, 2, 45),
+        (144, 6, 40), (150, 4, 43), (154, 4, 47), (158, 2, 43),
+        (160, 6, 38), (166, 4, 41), (170, 4, 45), (174, 2, 41),
+        (176, 6, 36), (182, 4, 40), (186, 4, 43), (190, 2, 40),
+        (192, 6, 41), (198, 4, 45), (202, 4, 48), (206, 2, 43),
+        (208, 6, 40), (214, 2, 43), (216, 6, 45), (222, 2, 43),
+        (224, 6, 38), (230, 4, 41), (234, 4, 45), (238, 2, 41),
+        (240, 6, 43), (246, 2, 45), (248, 4, 47), (252, 4, 43),
     ]
-    echo_delay = 3 * step_samples
-    for step, dur_steps, midi in melody:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.16) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.008)
-            decay = math.exp(-t * 3.1)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.16)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            # Soft 25%-pulse / music-box harmonic blend (band-limited, zero harshness!)
-            sample = (
-                0.78 * math.sin(w1 * n)
-                + 0.28 * math.sin(2.0 * w1 * n)
-                + 0.10 * math.sin(3.0 * w1 * n)
-                + 0.04 * math.sin(4.0 * w1 * n)
-            ) * env
-            add_circular(start, n, sample * 0.145)
-            # Soft dreamy echo 3 sixteenths later
-            add_circular(start + echo_delay, n, sample * 0.036)
+    bass.extend(bass_ap)
+    # B (16-23): deeper lyrical half-note bridge bass -> build
+    bass_b = [
+        (256, 10, 45), (266, 6, 40),
+        (272, 10, 43), (282, 6, 38),
+        (288, 10, 41), (298, 6, 45),
+        (304, 10, 40), (314, 6, 43),
+        (320, 6, 38), (326, 4, 41), (330, 6, 45),
+        (336, 6, 40), (342, 4, 43), (346, 6, 47),
+        (352, 6, 41), (358, 4, 45), (362, 6, 48),
+        (368, 4, 43), (372, 4, 43), (376, 4, 38), (380, 4, 43),
+    ]
+    bass.extend(bass_b)
+    # C (24-31): upbeat driving bassline
+    bass_c = [
+        (384, 6, 41), (390, 4, 45), (394, 4, 48), (398, 2, 45),
+        (400, 6, 40), (406, 4, 43), (410, 4, 47), (414, 2, 43),
+        (416, 6, 38), (422, 4, 41), (426, 4, 45), (430, 2, 41),
+        (432, 6, 36), (438, 4, 43), (442, 4, 40), (446, 2, 38),
+        (448, 6, 41), (454, 2, 45), (456, 6, 43), (462, 2, 47),
+        (464, 6, 40), (470, 2, 43), (472, 6, 45), (478, 2, 40),
+        (480, 6, 38), (486, 2, 41), (488, 6, 43), (494, 2, 47),
+        (496, 8, 36), (504, 4, 43), (508, 4, 40),
+    ]
+    bass.extend(bass_c)
+    tb.add_bass(bass, amp=0.225, decay_rate=1.4)
 
-    # 4. Gentle Lo-Fi Brushed Percussion Groove
-    kick_steps = [0, 8, 10, 16, 24, 28, 32, 40, 42, 48, 56, 64, 72, 74, 80, 88, 92, 96, 104, 106, 112, 120]
-    snare_steps = [4, 12, 20, 28, 36, 44, 52, 60, 68, 76, 84, 92, 100, 108, 116, 124]
+    # Twinkling celesta arpeggio in B (bars 16-23) & C (bars 24-31)
+    arp_b_c = [
+        (16, [69, 72, 76, 79, 76, 72, 79, 76]),
+        (17, [67, 71, 74, 76, 74, 71, 76, 74]),
+        (18, [65, 69, 72, 76, 79, 76, 72, 69]),
+        (19, [64, 67, 71, 74, 76, 74, 71, 67]),
+        (20, [62, 65, 69, 72, 76, 72, 69, 65]),
+        (21, [64, 67, 71, 76, 79, 76, 71, 67]),
+        (22, [65, 69, 72, 76, 81, 79, 76, 72]),
+        (23, [67, 72, 74, 77, 79, 77, 74, 71]),
+        (24, [65, 69, 72, 76, 79, 76, 72, 69]),
+        (25, [64, 67, 71, 74, 79, 74, 71, 67]),
+        (26, [62, 65, 69, 72, 76, 72, 69, 65]),
+        (27, [60, 64, 67, 71, 76, 74, 71, 67]),
+        (28, [65, 69, 72, 76, 79, 77, 74, 71]),
+        (29, [64, 67, 71, 76, 81, 79, 76, 72]),
+        (30, [62, 65, 69, 72, 74, 77, 79, 74]),
+        (31, [60, 64, 67, 72, 74, 71, 67, 71]),
+    ]
+    tb.add_arp_bars(arp_b_c, amp=0.042, step_inc=2, decay_rate=6.8)
 
-    # Soft muted lo-fi kick
-    kick_len = int(0.095 * SAMPLE_RATE)
-    kick_wave = []
-    phase = 0.0
-    for n in range(kick_len):
-        t = n / SAMPLE_RATE
-        f = 46.0 + 72.0 * math.exp(-t * 36.0)
-        phase += 2.0 * math.pi * f / SAMPLE_RATE
-        env = min(1.0, t / 0.003) * math.exp(-t * 28.0)
-        kick_wave.append(math.sin(phase) * env * 0.22)
-    for st in kick_steps:
-        base = st * step_samples
-        for n, v in enumerate(kick_wave):
-            add_circular(base, n, v)
+    # Main Lead Melody (32 bars, 4 distinct arcs!)
+    melody = [
+        # Section A (bars 0-7): cozy signature hook
+        (2, 4, 72), (6, 2, 74), (8, 4, 76), (12, 4, 79),
+        (18, 4, 76), (22, 2, 74), (24, 6, 72), (30, 2, 69),
+        (32, 4, 72), (36, 2, 74), (38, 4, 76), (42, 4, 74),
+        (48, 8, 72), (58, 4, 67),
+        (64, 4, 76), (68, 2, 79), (70, 4, 81), (74, 4, 79), (78, 2, 76),
+        (80, 4, 79), (84, 4, 76), (88, 6, 74),
+        (96, 4, 72), (100, 2, 74), (102, 4, 76), (106, 4, 72), (110, 2, 69),
+        (112, 6, 74), (118, 4, 72), (122, 4, 71),
+        # Section A' (bars 8-15): embellished playful variation
+        (130, 3, 72), (133, 3, 76), (136, 4, 79), (140, 2, 81), (142, 2, 79),
+        (144, 4, 76), (148, 2, 74), (150, 4, 72), (154, 4, 71),
+        (160, 3, 72), (163, 3, 74), (166, 4, 76), (170, 2, 79), (172, 4, 76),
+        (176, 8, 74), (184, 4, 72), (188, 4, 76),
+        (192, 4, 79), (196, 2, 81), (198, 4, 84), (202, 4, 81), (206, 2, 79),
+        (208, 4, 76), (212, 4, 79), (216, 6, 81), (222, 2, 79),
+        (224, 4, 77), (228, 2, 76), (230, 4, 74), (234, 4, 72),
+        (240, 6, 74), (246, 4, 76), (250, 4, 79), (254, 2, 76),
+        # Section B (bars 16-23): nostalgic soaring bridge
+        (256, 6, 81), (262, 4, 79), (266, 6, 76),
+        (272, 6, 79), (278, 4, 76), (282, 6, 74),
+        (288, 4, 72), (292, 2, 74), (294, 4, 76), (298, 6, 79),
+        (304, 10, 76), (314, 4, 74),
+        (320, 4, 77), (324, 2, 76), (326, 4, 74), (330, 6, 72),
+        (336, 4, 76), (340, 2, 79), (342, 4, 81), (346, 6, 79),
+        (352, 4, 81), (356, 4, 84), (360, 4, 83), (364, 4, 81),
+        (368, 6, 79), (374, 4, 76), (378, 4, 74), (382, 2, 76),
+        # Section C (bars 24-31): radiant high-register climax
+        (384, 4, 84), (388, 2, 83), (390, 4, 81), (394, 4, 79), (398, 2, 76),
+        (400, 4, 79), (404, 2, 81), (406, 4, 79), (410, 6, 76),
+        (416, 4, 77), (420, 2, 79), (422, 4, 81), (426, 4, 79), (430, 2, 77),
+        (432, 8, 76), (440, 4, 79), (444, 4, 81),
+        (448, 4, 84), (452, 2, 86), (454, 4, 84), (458, 4, 83), (462, 2, 79),
+        (464, 4, 81), (468, 2, 79), (470, 4, 76), (474, 6, 72),
+        (480, 4, 74), (484, 2, 76), (486, 4, 79), (490, 4, 76), (494, 2, 74),
+        (496, 8, 72), (504, 4, 74), (508, 4, 71),
+    ]
+    tb.add_lead(melody, style="musicbox", amp=0.142, echo_steps=3, echo_gain=0.25)
 
-    # Soft brushed rim/snare
-    snare_len = int(0.065 * SAMPLE_RATE)
-    for st in snare_steps:
-        base = st * step_samples
-        lp = 0.0
-        for n in range(snare_len):
-            t = n / SAMPLE_RATE
-            noise = rng.next_float()
-            lp += 0.32 * (noise - lp)
-            wood = math.sin(2.0 * math.pi * 290.0 * t) * math.exp(-t * 85.0)
-            env = min(1.0, t / 0.002) * math.exp(-t * 48.0)
-            add_circular(base, n, (lp * 0.075 + wood * 0.055) * env)
+    # Airy Velvet Flute Countermelody (enters in A', answers in B, harmonizes C!)
+    counter = [
+        # A' answering phrases (bars 8-15)
+        (138, 6, 69), (154, 6, 67), (172, 4, 69), (180, 8, 76),
+        (202, 6, 76), (218, 6, 72), (234, 6, 69), (244, 8, 71),
+        # B lyrical lower harmony (bars 16-23)
+        (260, 8, 72), (276, 8, 71), (294, 10, 72), (310, 8, 71),
+        (324, 8, 69), (340, 8, 71), (356, 8, 76), (372, 8, 71),
+        # C soaring sweet 3rds/6ths harmony (bars 24-31)
+        (384, 6, 76), (390, 6, 72), (400, 6, 74), (406, 8, 71),
+        (416, 6, 72), (422, 6, 74), (432, 10, 71),
+        (448, 6, 76), (456, 6, 74), (464, 6, 72), (472, 8, 69),
+        (480, 6, 69), (488, 6, 71), (496, 10, 67),
+    ]
+    tb.add_lead(counter, style="flute", amp=0.072, echo_steps=6, echo_gain=0.18)
 
-    # Delicate swung lo-fi shaker on 8th notes
-    shaker_len = int(0.032 * SAMPLE_RATE)
-    swing_off = int(0.14 * step_samples)
-    for st in range(0, num_steps, 2):
-        # Slightly swing off-beat 8ths (st % 4 == 2)
-        base = st * step_samples + (swing_off if (st % 4 == 2) else 0)
-        accent = 0.030 if (st % 4 == 0) else 0.020
-        prev = 0.0
-        for n in range(shaker_len):
-            t = n / SAMPLE_RATE
-            w = rng.next_float()
-            hp = w - 0.6 * prev
-            prev = w
-            env = min(1.0, t / 0.004) * math.exp(-t * 95.0)
-            add_circular(base, n, hp * env * accent)
+    # Dynamic Percussion across A, A', B (stripped bridge!), C (full groove + fills)
+    kicks: List[Tuple[int, float]] = []
+    snares: List[Tuple[int, float]] = []
+    rims: List[Tuple[int, float]] = []
+    shakers: List[Tuple[int, float, int]] = []
+    swing_px = int(0.14 * tb.step_samples)
 
-    # Warm master low-pass (circular!) + gentle soft saturation + normalize to 0.90 peak for full 8-bit PCM depth
-    buf = one_pole_lowpass(buf, cutoff_hz=4200.0, circular=True)
-    buf = [math.tanh(x * 1.15) for x in buf]
-    peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.90 / peak
-    return [x * scale for x in buf]
+    for b in range(32):
+        base = b * 16
+        if b < 16:  # A & A'
+            k_offs = (0, 8, 10) if (b % 2 == 0) else (0, 8, 12)
+            for o in k_offs:
+                kicks.append((base + o, 1.0))
+            snares += [(base + 4, 1.0), (base + 12, 1.0)]
+            if b >= 8 and b % 2 == 1:
+                snares.append((base + 15, 0.45))  # ghost tap
+            if b == 15:  # transition fill into B
+                snares += [(base + 10, 0.55), (base + 14, 0.70), (base + 15, 0.85)]
+        elif b < 20:  # B first half: cozy stripped-back rim + shaker!
+            kicks.append((base + 0, 0.72))
+            rims += [(base + 4, 0.85), (base + 10, 0.65), (base + 12, 0.85)]
+        elif b < 24:  # B second half: warm build back in
+            kicks += [(base + 0, 0.90), (base + 10, 0.85)]
+            snares += [(base + 4, 0.85), (base + 12, 0.95)]
+            if b == 23:  # fill into C climax
+                snares += [(base + 13, 0.55), (base + 14, 0.72), (base + 15, 0.90)]
+        else:  # C: energetic full groove
+            k_offs = (0, 6, 10) if (b % 2 == 0) else (0, 8, 10, 14)
+            for o in k_offs:
+                kicks.append((base + o, 1.0))
+            snares += [(base + 4, 1.0), (base + 12, 1.0)]
+            if b == 31:
+                snares += [(base + 14, 0.60), (base + 15, 0.75)]
+        # Swung 8th shaker throughout (softer in B1)
+        sh_scale = 0.75 if (16 <= b < 20) else 1.0
+        for o in range(0, 16, 2):
+            acc = (0.030 if o % 4 == 0 else 0.020) * sh_scale
+            shakers.append((base + o, acc, swing_px if (o % 4 == 2) else 0))
+
+    tb.add_kick(kicks, f_base=46.0, f_punch=72.0, amp=0.21)
+    tb.add_snare(snares, tone_hz=290.0, lp_coeff=0.32, amp=0.075)
+    tb.add_rim(rims, amp=0.062)
+    tb.add_hat_or_shaker(shakers, length_sec=0.032, hp_coeff=0.60, decay_rate=95.0)
+    return tb.master(cutoff_hz=4200.0)
 
 
 def generate_bgm_matcha() -> List[float]:
     """
-    Track 1 ("MATCHA"): Chill jazzy lo-fi bossa-nova (~17.46s at ~110 BPM, 8 bars, circular wrap).
-    Progression:
-      A: Dmaj7 | Bm7 | Em7 | A9sus4 -> A7
-      B: Dmaj7 | Bm9 | Em9 | A13 -> A7
-    Timbre: Warm Rhodes bossa clave chords, wooden marimba/pluck melody + echo,
-    syncopated triangle bossa bass, soft bossa rimshot clave & brushed shaker.
+    Track 1 ("MATCHA"): 32-bar chill jazzy lo-fi bossa-nova (~69.8s at 110 BPM, A -> A' -> B -> C).
+      A  (bars  0-7):  Dmaj7 | Bm7 | Em7 | A9sus4->A7 | Dmaj9 | Bm9 | Em9 | A13->A7
+      A' (bars  8-15): Chromatic walking bossa bass + velvet flute countermelody
+      B  (bars 16-23): Classic bittersweet Jobim bridge: Gmaj7 | Gm6 | F#m7 | B7 | Em9 | A13 | Dmaj7 | Em7->A7
+      C  (bars 24-31): Joyful marimba & flute duet over lush jazz bossa turnaround
     """
-    step_samples = 2476  # 1/16 note (~0.1364s -> 110.00 BPM)
-    num_steps = 8 * 16   # 128 sixteenth notes
-    total_samples = num_steps * step_samples
-    buf = [0.0] * total_samples
-    rng = LCG(7719)
+    tb = LofiTrackBuilder(step_samples=2476, num_bars=32, seed=7719)
 
-    def add_circular(start_idx: int, idx_offset: int, val: float) -> None:
-        buf[(start_idx + idx_offset) % total_samples] += val
+    Dmaj7 = [50, 54, 57, 61]
+    Dmaj9 = [50, 54, 57, 61, 64]
+    Bm7   = [47, 50, 54, 57]
+    Bm9   = [47, 50, 54, 57, 61]
+    Em7   = [52, 55, 59, 62]
+    Em9   = [52, 55, 59, 62, 66]
+    A9s   = [45, 52, 55, 59, 62]
+    A7    = [45, 52, 55, 61]
+    A13   = [45, 52, 55, 61, 66]
+    Gmaj7 = [43, 50, 54, 59, 62]
+    Gm6   = [43, 50, 52, 58, 62]
+    Fsm7  = [42, 49, 52, 57, 61]
+    B7    = [47, 51, 57, 61]
+    B7b9  = [47, 51, 57, 60]
 
-    # 1. Warm Rhodes Bossa-Nova Syncopated Chords
-    #    Dmaj7 (D3 F#3 A3 C#4) | Bm7 (B2 D3 F#3 A3) | Em7 (E3 G3 B3 D4) | A9sus4/A7
-    chords = [
-        # Bar 1: Dmaj7 (bossa 3-side: steps 0, 6, 12)
-        (0,  5, [50, 54, 57, 61]),
-        (6,  5, [50, 54, 57, 61]),
-        (12, 4, [50, 54, 57, 61, 64]),
-        # Bar 2: Bm7 (bossa 2-side: steps 2, 8, 14)
-        (18, 5, [47, 50, 54, 57]),
-        (24, 5, [47, 50, 54, 57]),
-        (30, 4, [47, 50, 54, 57, 61]),
-        # Bar 3: Em7
-        (32, 5, [52, 55, 59, 62]),
-        (38, 5, [52, 55, 59, 62]),
-        (44, 4, [52, 55, 59, 62, 66]),
-        # Bar 4: A9sus4 -> A7
-        (50, 6, [45, 52, 55, 59, 62]),
-        (56, 6, [45, 52, 55, 61]),
-        (62, 3, [45, 52, 55, 61]),
-        # Bar 5: Dmaj9
-        (64, 5, [50, 54, 57, 61, 64]),
-        (70, 5, [50, 54, 57, 61]),
-        (76, 4, [50, 54, 57, 61, 66]),
-        # Bar 6: Bm9
-        (82, 5, [47, 50, 54, 57, 61]),
-        (88, 5, [47, 50, 54, 57]),
-        (94, 4, [47, 50, 54, 61]),
-        # Bar 7: Em9
-        (96, 5, [52, 55, 59, 62, 66]),
-        (102, 5, [52, 55, 59, 62]),
-        (108, 4, [52, 55, 59, 64]),
-        # Bar 8: A13 -> A7
-        (114, 6, [45, 52, 55, 61, 66]),
-        (120, 6, [45, 52, 55, 61, 64]),
-        (126, 2, [45, 52, 55, 61]),
+    def bossa_bar(bar_idx: int, c1: Sequence[int], c2: Sequence[int], side: int) -> List[Tuple[int, int, Sequence[int]]]:
+        base = bar_idx * 16
+        if side == 0:  # 3-side: 0, 6, 12
+            return [(base, 5, c1), (base + 6, 5, c1), (base + 12, 4, c2)]
+        return [(base + 2, 5, c1), (base + 8, 5, c1), (base + 14, 2, c2)]
+
+    chords: List[Tuple[int, int, Sequence[int]]] = []
+    # A (0-7)
+    chords += bossa_bar(0, Dmaj7, Dmaj9, 0) + bossa_bar(1, Bm7, Bm9, 1)
+    chords += bossa_bar(2, Em7, Em9, 0) + [(50, 6, A9s), (56, 6, A7), (62, 3, A7)]
+    chords += bossa_bar(4, Dmaj9, Dmaj7, 0) + bossa_bar(5, Bm9, Bm7, 1)
+    chords += bossa_bar(6, Em9, Em7, 0) + [(114, 6, A13), (120, 6, A7), (126, 2, A7)]
+    # A' (8-15)
+    chords += bossa_bar(8, Dmaj9, Dmaj7, 0) + bossa_bar(9, Bm9, Bm7, 1)
+    chords += bossa_bar(10, Em9, Em7, 0) + [(178, 6, A13), (184, 6, A7), (190, 2, A9s)]
+    chords += bossa_bar(12, Dmaj9, Dmaj7, 0) + bossa_bar(13, Fsm7, B7, 1)
+    chords += bossa_bar(14, Em9, Em7, 0) + [(242, 6, A13), (248, 8, A7)]
+    # B (16-23): classic bittersweet bossa bridge
+    chords += bossa_bar(16, Gmaj7, Gmaj7, 0) + bossa_bar(17, Gm6, Gm6, 1)
+    chords += bossa_bar(18, Fsm7, Fsm7, 0) + bossa_bar(19, B7, B7b9, 1)
+    chords += bossa_bar(20, Em9, Em7, 0) + bossa_bar(21, A13, A7, 1)
+    chords += [(352, 8, Dmaj9), (360, 8, Bm9), (368, 8, Em9), (376, 8, A13)]
+    # C (24-31): lush finale
+    chords += bossa_bar(24, Dmaj9, Dmaj7, 0) + bossa_bar(25, Bm9, Bm7, 1)
+    chords += bossa_bar(26, Em9, Em7, 0) + bossa_bar(27, A13, A7, 1)
+    chords += bossa_bar(28, Fsm7, Fsm7, 0) + bossa_bar(29, B7, B7b9, 1)
+    chords += bossa_bar(30, Em9, Em7, 0) + [(498, 6, A13), (504, 6, A7), (510, 2, A7)]
+    tb.add_rhodes_chords(chords, amp=0.075, decay_rate=1.85, tine_amp=0.15)
+
+    # Warm pad cushion in B (bars 16-23)
+    pads = [
+        (16 * 16, 16, [55, 59, 62, 66]), (17 * 16, 16, [55, 58, 62, 64]),
+        (18 * 16, 16, [54, 57, 61, 64]), (19 * 16, 16, [54, 57, 59, 63]),
+        (20 * 16, 16, [52, 55, 59, 62]), (21 * 16, 16, [52, 55, 57, 61]),
+        (22 * 16, 16, [50, 54, 57, 61]), (23 * 16, 16, [52, 55, 57, 61]),
     ]
+    tb.add_pad_chords(pads, amp=0.032)
 
-    for step, dur_steps, notes in chords:
-        base_start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.18) * SAMPLE_RATE)
-        amp_per_voice = 0.080 / math.sqrt(len(notes) / 4.0)
-        for v_idx, midi in enumerate(notes):
-            freq = midi_to_hz(midi)
-            strum = int(v_idx * 0.008 * SAMPLE_RATE)
-            w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-            for n in range(note_len):
-                t = n / SAMPLE_RATE
-                att = min(1.0, t / 0.012)
-                decay = math.exp(-t * 1.9)
-                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.18)
-                env = att * decay * rel
-                if env <= 1e-4:
-                    continue
-                tine = math.exp(-t * 16.0) * 0.15
-                sample = (
-                    math.sin(w1 * n)
-                    + 0.16 * math.sin(2.0 * w1 * n)
-                    + (0.03 + tine) * math.sin(3.0 * w1 * n)
-                )
-                add_circular(base_start + strum, n, sample * env * amp_per_voice)
+    # Syncopated Bossa Bass (32 bars)
+    def bossa_bass_bar(b: int, r1: int, r2: int, lead_next: int) -> List[Tuple[int, int, int]]:
+        base = b * 16
+        return [(base, 6, r1), (base + 6, 2, r2), (base + 8, 6, r2), (base + 14, 2, lead_next)]
 
-    # 2. Syncopated Warm Triangle Bossa Bass (dotted-quarter + eighth feel)
-    bass_notes = [
-        # Bar 1: D2 -> A2
-        (0, 6, 38), (6, 2, 45), (8, 6, 45), (14, 2, 38),
-        # Bar 2: B1/B2 -> F#2
-        (16, 6, 47), (22, 2, 42), (24, 6, 42), (30, 2, 47),
-        # Bar 3: E2 -> B2
-        (32, 6, 40), (38, 2, 47), (40, 6, 47), (46, 2, 40),
-        # Bar 4: A2 -> E2 -> G2
-        (48, 6, 45), (54, 2, 40), (56, 4, 45), (60, 4, 43),
-        # Bar 5: D2 -> A2
-        (64, 6, 38), (70, 2, 45), (72, 6, 45), (78, 2, 42),
-        # Bar 6: B2 -> F#2
-        (80, 6, 47), (86, 2, 42), (88, 6, 42), (94, 2, 45),
-        # Bar 7: E2 -> B2
-        (96, 6, 40), (102, 2, 47), (104, 6, 47), (110, 2, 40),
-        # Bar 8: A2 -> E2 -> A2
-        (112, 6, 45), (118, 2, 40), (120, 6, 45), (126, 2, 43),
-    ]
-    for step, dur_steps, midi in bass_notes:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.07) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.012)
-            decay = math.exp(-t * 1.8)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.07)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            sample = (
-                0.86 * math.sin(w1 * n)
-                + 0.13 * math.sin(2.0 * w1 * n)
-                - 0.06 * math.sin(3.0 * w1 * n)
-            )
-            add_circular(start, n, sample * env * 0.23)
+    bass: List[Tuple[int, int, int]] = []
+    # A (0-7)
+    for b, r1, r2, nxt in [
+        (0, 38, 45, 38), (1, 47, 42, 47), (2, 40, 47, 40), (3, 45, 40, 43),
+        (4, 38, 45, 42), (5, 47, 42, 45), (6, 40, 47, 40), (7, 45, 40, 43),
+        # A' (8-15) with smooth chromatic pickups
+        (8, 38, 45, 49), (9, 47, 42, 44), (10, 40, 47, 44), (11, 45, 40, 42),
+        (12, 38, 45, 40), (13, 42, 47, 44), (14, 40, 47, 44), (15, 45, 40, 42),
+        # B (16-23): G -> Gm -> F#m -> B7 -> Em -> A7 -> D->Bm -> Em->A7
+        (16, 43, 50, 43), (17, 43, 46, 43), (18, 42, 49, 42), (19, 47, 42, 47),
+        (20, 40, 47, 40), (21, 45, 40, 43), (22, 38, 47, 42), (23, 40, 45, 43),
+        # C (24-31)
+        (24, 38, 45, 49), (25, 47, 42, 45), (26, 40, 47, 44), (27, 45, 40, 43),
+        (28, 42, 49, 45), (29, 47, 42, 44), (30, 40, 47, 44), (31, 45, 40, 43),
+    ]:
+        bass += bossa_bass_bar(b, r1, r2, nxt)
+    tb.add_bass(bass, amp=0.22, decay_rate=1.8)
 
-    # 3. Cozy Wooden Marimba / Nylon Pluck Bossa Melody + 3-sixteenth Echo
-    #    D major pentatonic + sweet major 7th/9th color (D5=74, E5=76, F#5=78, A5=81, B5=83, C#6=85)
+    # Marimba / Nylon Pluck Main Melody (32 bars)
     melody = [
-        # Bar 1 (Dmaj7): breezy syncopated opening
-        (2,  4, 78), (6,  4, 76), (10, 4, 74), (14, 4, 73),
-        # Bar 2 (Bm7): playful answer
+        # A (bars 0-7)
+        (2, 4, 78), (6, 4, 76), (10, 4, 74), (14, 4, 73),
         (20, 4, 74), (24, 4, 78), (28, 4, 76),
-        # Bar 3 (Em7): sunny glide
         (34, 4, 79), (38, 2, 78), (40, 4, 76), (44, 4, 74),
-        # Bar 4 (A9sus4 -> A7): warm pause
         (50, 6, 76), (58, 4, 73),
-        # Bar 5 (Dmaj9): B-section bloom higher
         (66, 4, 81), (70, 4, 78), (74, 4, 76), (78, 4, 78),
-        # Bar 6 (Bm9): cozy descending sigh
         (84, 4, 81), (88, 4, 78), (92, 4, 74),
-        # Bar 7 (Em9): floating bossa phrase
         (98, 4, 79), (102, 2, 81), (104, 4, 79), (108, 4, 76),
-        # Bar 8 (A13 -> A7): gentle turnaround back to Dmaj7
         (114, 4, 78), (118, 4, 76), (122, 4, 73),
+        # A' (bars 8-15): brighter syncopated phrasing
+        (130, 4, 78), (134, 2, 81), (136, 4, 78), (140, 4, 76),
+        (146, 4, 74), (150, 4, 78), (154, 6, 81),
+        (162, 4, 79), (166, 2, 78), (168, 4, 76), (172, 4, 79),
+        (178, 6, 78), (186, 4, 76), (190, 2, 73),
+        (194, 4, 81), (198, 2, 83), (200, 4, 85), (204, 4, 81),
+        (210, 4, 81), (214, 4, 78), (218, 6, 75),
+        (226, 4, 76), (230, 2, 79), (232, 4, 81), (236, 4, 78),
+        (242, 6, 76), (250, 4, 74),
+        # B (bars 16-23): sparse delicate plucks supporting flute solo in B1, joining in B2
+        (258, 4, 74), (266, 4, 78), (274, 4, 74), (282, 4, 76),
+        (290, 4, 73), (298, 4, 76), (306, 4, 75), (314, 4, 73),
+        (322, 4, 79), (326, 4, 78), (330, 4, 76), (334, 2, 74),
+        (338, 4, 76), (342, 4, 78), (346, 6, 81),
+        (354, 4, 78), (358, 4, 76), (362, 4, 74), (366, 2, 73),
+        (370, 4, 76), (374, 4, 78), (378, 6, 76),
+        # C (bars 24-31): joyful climactic bossa melody
+        (386, 4, 85), (390, 4, 81), (394, 4, 78), (398, 2, 76),
+        (402, 4, 78), (406, 4, 81), (410, 6, 83),
+        (418, 4, 83), (422, 2, 81), (424, 4, 79), (428, 4, 76),
+        (434, 6, 78), (442, 4, 81),
+        (450, 4, 85), (454, 2, 83), (456, 4, 81), (460, 4, 78),
+        (466, 4, 81), (470, 4, 78), (474, 6, 75),
+        (482, 4, 76), (486, 2, 79), (488, 4, 81), (492, 4, 78),
+        (498, 4, 76), (502, 4, 74), (506, 4, 73),
     ]
-    echo_delay = 3 * step_samples
-    for step, dur_steps, midi in melody:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.14) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.004)
-            decay = math.exp(-t * 4.4)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.14)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            # Authentic cozy wooden marimba / nylon pluck harmonic blend
-            wood_ping = math.exp(-t * 28.0) * 0.22
-            sample = (
-                0.82 * math.sin(w1 * n)
-                + 0.15 * math.sin(2.0 * w1 * n)
-                + wood_ping * math.sin(3.98 * w1 * n)
-            ) * env
-            add_circular(start, n, sample * 0.165)
-            add_circular(start + echo_delay, n, sample * 0.042)
+    tb.add_lead(melody, style="marimba", amp=0.160, echo_steps=3, echo_gain=0.24)
 
-    # 4. Bossa-Nova Soft Kick, Cross-Stick Rimshot Clave, and Swung 16th Shaker
-    kick_len = int(0.085 * SAMPLE_RATE)
-    kick_wave = []
-    phase = 0.0
-    for n in range(kick_len):
-        t = n / SAMPLE_RATE
-        f = 48.0 + 62.0 * math.exp(-t * 38.0)
-        phase += 2.0 * math.pi * f / SAMPLE_RATE
-        env = min(1.0, t / 0.003) * math.exp(-t * 32.0)
-        kick_wave.append(math.sin(phase) * env * 0.18)
+    # Velvet Flute Countermelody & B-section Jazz Solo!
+    flute = [
+        # A' smooth counter-phrases (bars 8-15)
+        (134, 8, 74), (150, 8, 73), (168, 8, 71), (182, 8, 73),
+        (198, 8, 78), (214, 8, 73), (230, 8, 74), (244, 8, 73),
+        # B lyrical bossa flute solo (bars 16-23)
+        (256, 6, 79), (262, 4, 78), (266, 6, 74),
+        (272, 6, 79), (278, 4, 77), (282, 6, 74),
+        (288, 6, 78), (294, 4, 76), (298, 6, 73),
+        (304, 6, 75), (310, 4, 78), (314, 6, 81),
+        (320, 6, 79), (326, 4, 76), (330, 6, 74),
+        (336, 8, 73), (344, 8, 76),
+        (352, 8, 78), (360, 8, 74), (368, 8, 76), (376, 8, 73),
+        # C duet harmonies (bars 24-31)
+        (386, 6, 78), (394, 6, 74), (402, 8, 74), (410, 6, 78),
+        (418, 6, 76), (424, 8, 74), (434, 10, 73),
+        (450, 6, 78), (456, 6, 76), (466, 8, 75),
+        (482, 6, 79), (488, 6, 76), (498, 10, 73),
+    ]
+    tb.add_lead(flute, style="flute", amp=0.085, echo_steps=6, echo_gain=0.18)
 
-    for bar in range(8):
-        for off in (0, 6, 8, 14):
-            base = (bar * 16 + off) * step_samples
-            for n, v in enumerate(kick_wave):
-                add_circular(base, n, v)
+    # Bossa Percussion: kick, classic 2-bar cross-stick clave, 16th shaker
+    kicks: List[Tuple[int, float]] = []
+    rims: List[Tuple[int, float]] = []
+    shakers: List[Tuple[int, float, int]] = []
+    for b in range(32):
+        base = b * 16
+        if not (16 <= b < 20):  # B1 drops kick for breezy acoustic bridge
+            for o in (0, 6, 8, 14):
+                kicks.append((base + o, 0.90 if b < 8 else 1.0))
+        else:
+            kicks.append((base + 0, 0.65))
+        # 2-bar bossa clave
+        clave_offs = (0, 3, 6, 10, 12) if (b % 2 == 0) else (2, 6, 10, 14)
+        for o in clave_offs:
+            rims.append((base + o, 0.90 if (16 <= b < 20) else 1.0))
+        for o in range(16):
+            acc = (0.025, 0.011, 0.019, 0.013)[o % 4]
+            shakers.append((base + o, acc, 0))
 
-    # Warm woody cross-stick rimshot on classic 2-bar bossa clave
-    rim_len = int(0.032 * SAMPLE_RATE)
-    for pair in range(4):
-        base_bar = pair * 32
-        for off in (0, 3, 6, 10, 12, 18, 22, 26, 30):
-            base = (base_bar + off) * step_samples
-            for n in range(rim_len):
-                t = n / SAMPLE_RATE
-                env = min(1.0, t / 0.0015) * math.exp(-t * 110.0)
-                tone = (
-                    0.65 * math.sin(2.0 * math.pi * 540.0 * t)
-                    + 0.35 * math.sin(2.0 * math.pi * 1120.0 * t)
-                )
-                click = rng.next_float() * math.exp(-t * 220.0) * 0.25
-                add_circular(base, n, (tone + click) * env * 0.068)
-
-    # Cozy soft bossa 16th-note shaker
-    shaker_len = int(0.024 * SAMPLE_RATE)
-    for st in range(num_steps):
-        base = st * step_samples
-        mod = st % 4
-        accent = (0.026, 0.012, 0.020, 0.014)[mod]
-        prev = 0.0
-        for n in range(shaker_len):
-            t = n / SAMPLE_RATE
-            w = rng.next_float()
-            hp = w - 0.65 * prev
-            prev = w
-            env = min(1.0, t / 0.003) * math.exp(-t * 115.0)
-            add_circular(base, n, hp * env * accent)
-
-    buf = one_pole_lowpass(buf, cutoff_hz=4000.0, circular=True)
-    buf = [math.tanh(x * 1.15) for x in buf]
-    peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.90 / peak
-    return [x * scale for x in buf]
+    tb.add_kick(kicks, f_base=48.0, f_punch=62.0, amp=0.18)
+    tb.add_rim(rims, amp=0.068)
+    tb.add_hat_or_shaker(shakers, length_sec=0.024, hp_coeff=0.65, decay_rate=115.0)
+    return tb.master(cutoff_hz=4000.0)
 
 
 def generate_bgm_moonlit() -> List[float]:
     """
-    Track 2 ("MOONLIT"): Dreamy late-night lo-fi chillhop lullaby (~19.16s at ~100 BPM,
-    8 bars, circular wrap).
-    Progression:
-      A: Ebmaj7 | Cm9 | Abmaj7 | Bb13sus4
-      B: Ebmaj7 | Cm9 | Fm9    | Bb13sus4 -> Bb7
-    Timbre: Warm soft sine/triangle pad chords, delicate music-box / celesta arpeggio &
-    tender melody with dreamy echo, deep cozy sub-triangle bass, laid-back mellow brushed beat.
+    Track 2 ("MOONLIT"): 32-bar dreamy late-night chillhop lullaby (~72.4s at 106 BPM, A -> A' -> B -> C).
+      A  (bars  0-7):  Ebmaj7 | Cm9 | Abmaj7 | Bb13sus4 | Ebmaj9 | Cm9 | Fm9 | Bb7
+      A' (bars  8-15): Warm Rhodes comping joins the lush pads + elevated melody
+      B  (bars 16-23): Nocturnal Ghibli-style bridge with bVII color:
+                       Abmaj9 | Gm7 | Fm9 | Ebmaj9 | Dbmaj7 | Cm9 | Fm9 | Bb13sus4->Bb7
+      C  (bars 24-31): Glowing starlit reprise with full celesta, flute, pads, and mellow groove
     """
-    step_samples = 2718  # 1/16 note (~0.1497s -> 100.2 BPM, 8 bars = 19.16s; gentle chillhop sway)
-    num_steps = 8 * 16   # 128 sixteenth notes
-    total_samples = num_steps * step_samples
-    buf = [0.0] * total_samples
-    rng = LCG(9041)
+    tb = LofiTrackBuilder(step_samples=2568, num_bars=32, seed=9041)
 
-    def add_circular(start_idx: int, idx_offset: int, val: float) -> None:
-        buf[(start_idx + idx_offset) % total_samples] += val
+    Eb7   = [51, 55, 58, 62]
+    Eb9   = [51, 55, 58, 62, 65]
+    Cm9   = [48, 55, 58, 62, 63]
+    Ab7   = [44, 51, 55, 60]
+    Ab9   = [44, 51, 55, 58, 60]
+    Bb13s = [46, 51, 56, 60, 67]
+    Bb7   = [46, 50, 56, 60, 65]
+    Fm9   = [53, 56, 60, 63, 67]
+    Gm7   = [43, 50, 53, 58, 62]
+    Db7   = [49, 53, 56, 60, 63]
+    C7    = [48, 52, 58, 62]
 
-    # 1. Lush Warm Sine/Triangle Dreamy Pad Chords (slow swell, subtle breath vibrato)
-    pads = [
-        # Bar 1: Ebmaj7 (Eb3 G3 Bb3 D4)
-        (0,  16, [51, 55, 58, 62]),
-        # Bar 2: Cm9 (C3 G3 Bb3 D4 Eb4)
-        (16, 16, [48, 55, 58, 62, 63]),
-        # Bar 3: Abmaj7 (Ab2 Eb3 G3 C4)
-        (32, 16, [44, 51, 55, 60]),
-        # Bar 4: Bb13sus4 (Bb2 Eb3 Ab3 C4 G4)
-        (48, 16, [46, 51, 56, 60, 67]),
-        # Bar 5: Ebmaj9
-        (64, 16, [51, 55, 58, 62, 65]),
-        # Bar 6: Cm9
-        (80, 16, [48, 55, 58, 62, 63]),
-        # Bar 7: Fm9 (F3 Ab3 C4 Eb4 G4)
-        (96, 16, [53, 56, 60, 63, 67]),
-        # Bar 8: Bb13sus4 -> Bb7
-        (112, 8, [46, 51, 56, 60, 65]),
-        (120, 8, [46, 50, 56, 60, 65]),
+    # Lush Warm Pads (all 32 bars)
+    pad_prog = [
+        # A (0-7)
+        (0, Eb7), (1, Cm9), (2, Ab7), (3, Bb13s),
+        (4, Eb9), (5, Cm9), (6, Fm9), (7, Bb7),
+        # A' (8-15)
+        (8, Eb9), (9, Cm9), (10, Ab9), (11, Bb13s),
+        (12, Eb9), (13, Gm7), (14, Fm9), (15, Bb7),
+        # B (16-23): dreamy nocturnal modulation via Dbmaj7 (bVII)
+        (16, Ab9), (17, Gm7), (18, Fm9), (19, Eb9),
+        (20, Db7), (21, Cm9), (22, Fm9), (23, Bb13s),
+        # C (24-31)
+        (24, Eb9), (25, Cm9), (26, Ab9), (27, Gm7),
+        (28, Fm9), (29, Bb7), (30, Eb9), (31, Bb7),
     ]
+    pads: List[Tuple[int, int, Sequence[int]]] = []
+    for b, c in pad_prog:
+        if b in (7, 23):
+            pads += [(b * 16, 8, Bb13s), (b * 16 + 8, 8, Bb7)]
+        elif b == 27:
+            pads += [(b * 16, 8, Gm7), (b * 16 + 8, 8, C7)]
+        elif b == 30:
+            pads += [(b * 16, 8, Eb9), (b * 16 + 8, 8, Cm9)]
+        elif b == 31:
+            pads += [(b * 16, 8, Fm9), (b * 16 + 8, 8, Bb7)]
+        else:
+            pads.append((b * 16, 16, c))
+    tb.add_pad_chords(pads, amp=0.062)
 
-    for step, dur_steps, notes in pads:
-        base_start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.35) * SAMPLE_RATE)
-        amp_per_voice = 0.068 / math.sqrt(len(notes) / 4.0)
-        for midi in notes:
-            freq = midi_to_hz(midi)
-            w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-            for n in range(note_len):
-                t = n / SAMPLE_RATE
-                att = min(1.0, t / 0.095)
-                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.35)
-                env = att * rel
-                if env <= 1e-4:
-                    continue
-                pad = (
-                    0.86 * math.sin(w1 * n)
-                    + 0.10 * math.sin(2.0 * w1 * n)
-                    - 0.06 * math.sin(3.0 * w1 * n)
-                )
-                add_circular(base_start, n, pad * env * amp_per_voice)
+    # Gentle Rhodes chime chords enter in A' (bars 8-15) & C (bars 24-31)
+    rhodes: List[Tuple[int, int, Sequence[int]]] = []
+    for b, c in pad_prog:
+        if (8 <= b < 16) or (24 <= b < 32):
+            base = b * 16
+            rhodes += [(base, 10, c), (base + 10, 6, c)]
+    tb.add_rhodes_chords(rhodes, amp=0.045, decay_rate=1.6, tine_amp=0.10)
 
-    # 2. Delicate Music-Box / Celesta Background Twinkle Arpeggio
-    arp_bars = [
-        [63, 67, 70, 74, 70, 67, 74, 70],  # Bar 1: Ebmaj7
-        [60, 67, 70, 74, 75, 74, 70, 67],  # Bar 2: Cm9
-        [63, 67, 68, 72, 75, 72, 68, 67],  # Bar 3: Abmaj7
-        [65, 68, 70, 72, 75, 72, 70, 68],  # Bar 4: Bb13sus4
-        [63, 67, 70, 74, 77, 74, 70, 67],  # Bar 5: Ebmaj9
-        [60, 67, 70, 74, 75, 74, 70, 67],  # Bar 6: Cm9
-        [65, 68, 72, 75, 79, 75, 72, 68],  # Bar 7: Fm9
-        [65, 68, 70, 74, 77, 74, 70, 65],  # Bar 8: Bb13sus4 -> Bb7
+    # Twinkling Celesta Arpeggio across all 32 bars
+    arp_map = {
+        0: [63, 67, 70, 74, 70, 67, 74, 70],
+        1: [60, 67, 70, 74, 75, 74, 70, 67],
+        2: [63, 67, 68, 72, 75, 72, 68, 67],
+        3: [65, 68, 70, 72, 75, 72, 70, 68],
+        4: [63, 67, 70, 74, 77, 74, 70, 67],
+        5: [60, 67, 70, 74, 75, 74, 70, 67],
+        6: [65, 68, 72, 75, 79, 75, 72, 68],
+        7: [65, 68, 70, 74, 77, 74, 70, 65],
+        8: [63, 70, 74, 77, 79, 77, 74, 70],
+        9: [60, 67, 74, 75, 79, 75, 74, 67],
+        10: [63, 68, 72, 75, 79, 75, 72, 68],
+        11: [65, 70, 72, 75, 77, 75, 72, 70],
+        12: [63, 67, 74, 77, 82, 79, 77, 74],
+        13: [62, 67, 70, 74, 79, 74, 70, 67],
+        14: [65, 68, 72, 75, 79, 75, 72, 68],
+        15: [65, 68, 70, 74, 77, 74, 70, 68],
+        16: [68, 72, 75, 79, 80, 79, 75, 72],
+        17: [67, 70, 74, 77, 79, 77, 74, 70],
+        18: [65, 68, 72, 75, 79, 75, 72, 68],
+        19: [63, 67, 70, 74, 77, 74, 70, 67],
+        20: [61, 65, 68, 72, 75, 72, 68, 65],
+        21: [60, 67, 70, 74, 75, 74, 70, 67],
+        22: [65, 68, 72, 75, 79, 77, 75, 72],
+        23: [65, 68, 70, 74, 77, 74, 70, 65],
+        24: [63, 70, 74, 77, 79, 77, 74, 70],
+        25: [60, 67, 74, 75, 79, 75, 74, 67],
+        26: [63, 68, 72, 75, 80, 79, 75, 72],
+        27: [62, 67, 70, 74, 76, 74, 70, 67],
+        28: [65, 68, 72, 75, 79, 77, 75, 72],
+        29: [65, 68, 70, 74, 77, 74, 70, 65],
+        30: [63, 67, 70, 74, 75, 74, 70, 67],
+        31: [65, 68, 72, 74, 77, 74, 70, 65],
+    }
+    tb.add_arp_bars([(b, arp_map[b]) for b in range(32)], amp=0.048, step_inc=2, decay_rate=6.2)
+
+    # Deep Cozy Sub-Triangle Bass (32 bars)
+    bass_pairs = [
+        (0, 39, 39), (1, 36, 43), (2, 44, 39), (3, 46, 41),
+        (4, 39, 46), (5, 36, 43), (6, 41, 44), (7, 46, 46),
+        (8, 39, 46), (9, 36, 43), (10, 44, 48), (11, 46, 41),
+        (12, 39, 46), (13, 43, 38), (14, 41, 44), (15, 46, 41),
+        # B
+        (16, 44, 39), (17, 43, 38), (18, 41, 48), (19, 39, 46),
+        (20, 37, 44), (21, 36, 43), (22, 41, 44), (23, 46, 46),
+        # C
+        (24, 39, 46), (25, 36, 43), (26, 44, 48), (27, 43, 36),
+        (28, 41, 44), (29, 46, 41), (30, 39, 36), (31, 41, 46),
     ]
-    for bar, notes in enumerate(arp_bars):
-        for i, midi in enumerate(notes):
-            start = (bar * 16 + i * 2) * step_samples
-            note_len = int(0.45 * SAMPLE_RATE)
-            freq = midi_to_hz(midi)
-            w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-            for n in range(note_len):
-                t = n / SAMPLE_RATE
-                env = min(1.0, t / 0.004) * math.exp(-t * 6.5)
-                if env <= 1e-4:
-                    continue
-                celesta = (
-                    0.82 * math.sin(w1 * n)
-                    + 0.16 * math.sin(2.0 * w1 * n)
-                    + 0.07 * math.sin(3.0 * w1 * n) * math.exp(-t * 15.0)
-                )
-                add_circular(start, n, celesta * env * 0.052)
+    bass: List[Tuple[int, int, int]] = []
+    for b, n1, n2 in bass_pairs:
+        base = b * 16
+        bass += [(base, 10, n1), (base + 10, 6, n2)]
+    tb.add_bass(bass, amp=0.24, decay_rate=0.95, warm_sub=True)
 
-    # 3. Tender Lullaby Top Melody (sparkling celesta-bell + dreamy 6-sixteenth echo)
-    #    Eb major: Eb5=75, F5=77, G5=79, Ab5=80, Bb5=82, C6=84, D6=86
+    # Tender Lullaby Celesta Melody (32 bars)
     melody = [
-        # Bar 1 (Ebmaj7)
-        (0,  6, 79), (6,  4, 77), (10, 6, 75),
-        # Bar 2 (Cm9)
+        # A (0-7)
+        (0, 6, 79), (6, 4, 77), (10, 6, 75),
         (18, 4, 74), (22, 4, 75), (26, 6, 79),
-        # Bar 3 (Abmaj7)
         (32, 6, 80), (38, 4, 79), (42, 6, 75),
-        # Bar 4 (Bb13sus4)
         (48, 10, 77), (60, 4, 75),
-        # Bar 5 (Ebmaj9)
         (64, 6, 82), (70, 4, 79), (74, 6, 77),
-        # Bar 6 (Cm9)
         (82, 4, 75), (86, 4, 77), (90, 6, 79),
-        # Bar 7 (Fm9)
         (96, 6, 80), (102, 4, 82), (106, 6, 79),
-        # Bar 8 (Bb13sus4 -> Bb7)
         (112, 8, 77), (120, 6, 74),
+        # A' (8-15): delicate variation reaching C6
+        (128, 6, 79), (134, 4, 82), (138, 6, 84),
+        (146, 4, 82), (150, 4, 79), (154, 6, 75),
+        (160, 6, 80), (166, 4, 84), (170, 6, 82),
+        (176, 10, 79), (188, 4, 77),
+        (192, 6, 82), (198, 4, 84), (202, 6, 86),
+        (210, 4, 82), (214, 4, 79), (218, 6, 77),
+        (224, 6, 80), (230, 4, 79), (234, 6, 75),
+        (240, 8, 77), (248, 6, 79),
+        # B (16-23): dreamy nocturnal bridge over Ab -> Gm -> Fm -> Eb -> Db!
+        (256, 6, 84), (262, 4, 82), (266, 6, 80),
+        (272, 6, 82), (278, 4, 79), (282, 6, 77),
+        (288, 6, 80), (294, 4, 79), (298, 6, 75),
+        (304, 10, 79), (316, 4, 77),
+        (320, 6, 77), (326, 4, 80), (330, 6, 85),  # Db6 starlight shimmer!
+        (336, 6, 84), (342, 4, 82), (346, 6, 79),
+        (352, 6, 80), (358, 4, 82), (362, 6, 84),
+        (368, 8, 82), (376, 6, 77),
+        # C (24-31): glowing luminous reprise
+        (384, 6, 86), (390, 4, 82), (394, 6, 79),
+        (402, 4, 77), (406, 4, 79), (410, 6, 82),
+        (416, 6, 84), (422, 4, 82), (426, 6, 80),
+        (432, 6, 79), (438, 4, 77), (442, 6, 76),
+        (448, 6, 80), (454, 4, 84), (458, 6, 82),
+        (464, 6, 79), (470, 4, 77), (474, 6, 74),
+        (480, 6, 75), (486, 4, 77), (490, 6, 79),
+        (496, 8, 77), (504, 6, 74),
     ]
-    echo_delay = 6 * step_samples
-    for step, dur_steps, midi in melody:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.32) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.010)
-            decay = math.exp(-t * 2.4)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.32)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            sparkle = math.exp(-t * 14.0) * 0.14
-            sample = (
-                0.84 * math.sin(w1 * n)
-                + 0.18 * math.sin(2.0 * w1 * n)
-                + (0.04 + sparkle) * math.sin(3.0 * w1 * n)
-            ) * env
-            add_circular(start, n, sample * 0.138)
-            add_circular(start + echo_delay, n, sample * 0.038)
+    tb.add_lead(melody, style="celesta", amp=0.132, echo_steps=6, echo_gain=0.28)
 
-    # 4. Deep Cozy Sub-Triangle Bass
-    bass_notes = [
-        (0,  10, 39), (10, 6, 39),  # Eb2
-        (16, 10, 36), (26, 6, 43),  # C2 -> G2
-        (32, 10, 44), (42, 6, 39),  # Ab2 -> Eb2
-        (48, 12, 46), (60, 4, 41),  # Bb2 -> F2
-        (64, 10, 39), (74, 6, 46),  # Eb2 -> Bb2
-        (80, 10, 36), (90, 6, 43),  # C2 -> G2
-        (96, 10, 41), (106, 6, 44), # F2 -> Ab2
-        (112, 8, 46), (120, 8, 46), # Bb2
+    # Dreamy Velvet Flute Counter-Harmony in B & C
+    flute = [
+        (260, 10, 75), (276, 10, 74), (292, 10, 72), (308, 10, 70),
+        (324, 10, 72), (340, 10, 75), (356, 10, 75), (372, 10, 74),
+        (388, 10, 75), (404, 10, 74), (420, 10, 75), (436, 10, 74),
+        (452, 10, 72), (468, 10, 74), (484, 10, 70), (500, 10, 70),
     ]
-    for step, dur_steps, midi in bass_notes:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.12) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.025)
-            decay = math.exp(-t * 0.9)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.12)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            sample = 0.90 * math.sin(w1 * n) + 0.10 * math.sin(2.0 * w1 * n)
-            add_circular(start, n, sample * env * 0.25)
+    tb.add_lead(flute, style="flute", amp=0.068, echo_steps=6, echo_gain=0.22)
 
-    # 5. Laid-Back Mellow Chillhop Brushed Beat
-    kick_len = int(0.11 * SAMPLE_RATE)
-    kick_wave = []
-    phase = 0.0
-    for n in range(kick_len):
-        t = n / SAMPLE_RATE
-        f = 42.0 + 58.0 * math.exp(-t * 32.0)
-        phase += 2.0 * math.pi * f / SAMPLE_RATE
-        env = min(1.0, t / 0.005) * math.exp(-t * 24.0)
-        kick_wave.append(math.sin(phase) * env * 0.19)
+    # Laid-Back Mellow Chillhop Brushed Beat (drops to hushed half-time in B1!)
+    kicks: List[Tuple[int, float]] = []
+    snares: List[Tuple[int, float]] = []
+    hats: List[Tuple[int, float, int]] = []
+    swing_px = int(0.20 * tb.step_samples)
+    for b in range(32):
+        base = b * 16
+        if 16 <= b < 20:  # Weightless nocturnal half-time
+            kicks.append((base + 0, 0.72))
+            snares.append((base + 8, 0.55))
+        else:
+            k_offs = (0, 10) if (b % 2 == 0) else (0, 7, 10)
+            for o in k_offs:
+                kicks.append((base + o, 1.0))
+            snares += [(base + 4, 0.90), (base + 12, 0.95)]
+            if b in (15, 23, 31):
+                snares.append((base + 15, 0.45))
+        h_scale = 0.65 if (16 <= b < 20) else 1.0
+        for o in range(0, 16, 2):
+            acc = (0.022 if o % 4 == 0 else 0.015) * h_scale
+            hats.append((base + o, acc, swing_px if (o % 4 == 2) else 0))
 
-    for bar in range(8):
-        k_offs = (0, 10) if (bar % 2 == 0) else (0, 7, 10)
-        for off in k_offs:
-            base = (bar * 16 + off) * step_samples
-            for n, v in enumerate(kick_wave):
-                add_circular(base, n, v)
-
-    # Soft dusty brushed snare on beats 2 & 4
-    snare_len = int(0.085 * SAMPLE_RATE)
-    for bar in range(8):
-        for off in (4, 12):
-            base = (bar * 16 + off) * step_samples
-            lp = 0.0
-            for n in range(snare_len):
-                t = n / SAMPLE_RATE
-                noise = rng.next_float()
-                lp += 0.22 * (noise - lp)
-                body = math.sin(2.0 * math.pi * 235.0 * t) * math.exp(-t * 60.0)
-                env = min(1.0, t / 0.006) * math.exp(-t * 36.0)
-                add_circular(base, n, (lp * 0.068 + body * 0.036) * env)
-
-    # Sleepy swung 8th lo-fi brush hat
-    hat_len = int(0.040 * SAMPLE_RATE)
-    swing_off = int(0.20 * step_samples)
-    for st in range(0, num_steps, 2):
-        base = st * step_samples + (swing_off if (st % 4 == 2) else 0)
-        accent = 0.022 if (st % 4 == 0) else 0.015
-        prev = 0.0
-        for n in range(hat_len):
-            t = n / SAMPLE_RATE
-            w = rng.next_float()
-            hp = w - 0.55 * prev
-            prev = w
-            env = min(1.0, t / 0.006) * math.exp(-t * 72.0)
-            add_circular(base, n, hp * env * accent)
-
-    # Extra-warm late-night tape low-pass (3400 Hz)
-    buf = one_pole_lowpass(buf, cutoff_hz=3400.0, circular=True)
-    buf = [math.tanh(x * 1.15) for x in buf]
-    peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.90 / peak
-    return [x * scale for x in buf]
+    tb.add_kick(kicks, f_base=42.0, f_punch=58.0, amp=0.19)
+    tb.add_snare(snares, tone_hz=235.0, lp_coeff=0.22, amp=0.068)
+    tb.add_hat_or_shaker(hats, length_sec=0.040, hp_coeff=0.55, decay_rate=72.0)
+    return tb.master(cutoff_hz=3500.0)
 
 
 def generate_bgm_pebble() -> List[float]:
     """
-    Track 3 ("PEBBLE"): Upbeat cozy Sunday cafe stroll (~15.74s at ~122 BPM, 8 bars, circular wrap).
-    Progression:
-      A: Gmaj7 | Em9 | Cmaj7 | D9
-      B: Bm7   | Em7 | Am7   | D13
-    Timbre: Rhythmic electric-piano comping, bouncy warm triangle walking bass,
-    playful warm-filtered 25% pulse + bell melody, light swung hi-hat & cozy kick/snare.
+    Track 3 ("PEBBLE"): 32-bar upbeat Sunday cafe stroll (~63.0s at 122 BPM, A -> A' -> B -> C).
+      A  (bars  0-7):  Gmaj7 | Em9 | Cmaj7 | D9 | Bm7 | Em7 | Am7 | D13
+      A' (bars  8-15): Playful marimba counter-plucks + crisp cafe brush fills
+      B  (bars 16-23): Sunny bridge: Cmaj9 | D13 | Bm9 | Em9 | Am9 | D9 | Gmaj7->G7 | Cmaj7->D13
+      C  (bars 24-31): Celebratory stride finale with soaring melody, harmony, and lively walking bass
     """
-    step_samples = 2232  # 1/16 note (~0.1229s -> 122.02 BPM)
-    num_steps = 8 * 16   # 128 sixteenth notes
-    total_samples = num_steps * step_samples
-    buf = [0.0] * total_samples
-    rng = LCG(3187)
+    tb = LofiTrackBuilder(step_samples=2232, num_bars=32, seed=3187)
 
-    def add_circular(start_idx: int, idx_offset: int, val: float) -> None:
-        buf[(start_idx + idx_offset) % total_samples] += val
+    Gmaj7 = [55, 59, 62, 66]
+    Gmaj9 = [55, 59, 62, 66, 69]
+    G7    = [55, 59, 62, 65]
+    Em9   = [52, 55, 59, 62, 66]
+    Em7   = [52, 55, 59, 62]
+    Cmaj7 = [48, 52, 55, 59]
+    Cmaj9 = [48, 52, 55, 59, 62]
+    D9    = [50, 54, 57, 60, 64]
+    D13   = [50, 54, 60, 64, 69]
+    Bm7   = [47, 50, 54, 57]
+    Bm9   = [47, 50, 54, 57, 61]
+    Am7   = [45, 52, 55, 60]
+    Am9   = [45, 52, 55, 59, 60]
 
-    # 1. Rhythmic Cafe Electric-Piano Comping (lively off-beat push)
-    chords = [
-        # Bar 1: Gmaj7 (G3 B3 D4 F#4)
-        (0,  4, [55, 59, 62, 66]),
-        (6,  4, [55, 59, 62, 66]),
-        (10, 4, [55, 59, 62, 66]),
-        # Bar 2: Em9 (E3 G3 B3 D4 F#4)
-        (16, 4, [52, 55, 59, 62, 66]),
-        (22, 4, [52, 55, 59, 62]),
-        (26, 4, [52, 55, 59, 66]),
-        # Bar 3: Cmaj7 (C3 E3 G3 B3)
-        (32, 4, [48, 52, 55, 59]),
-        (38, 4, [48, 52, 55, 59]),
-        (42, 4, [48, 52, 55, 59, 62]),
-        # Bar 4: D9 (D3 F#3 A3 C4 E4)
-        (48, 4, [50, 54, 57, 60, 64]),
-        (54, 4, [50, 54, 57, 60]),
-        (58, 4, [50, 54, 57, 60, 64]),
-        # Bar 5: Bm7 (B2 D3 F#3 A3)
-        (64, 4, [47, 50, 54, 57]),
-        (70, 4, [47, 50, 54, 57]),
-        (74, 4, [47, 50, 54, 57, 62]),
-        # Bar 6: Em7 (E3 G3 B3 D4)
-        (80, 4, [52, 55, 59, 62]),
-        (86, 4, [52, 55, 59, 62]),
-        (90, 4, [52, 55, 59, 64]),
-        # Bar 7: Am7 (A2 E3 G3 C4)
-        (96, 4, [45, 52, 55, 60]),
-        (102, 4, [45, 52, 55, 60]),
-        (106, 4, [45, 52, 55, 59, 60]),
-        # Bar 8: D13 (D3 F#3 C4 E4 B4 -> compact D3 F#3 A3 C4 B3)
-        (112, 4, [50, 54, 60, 64, 69]),
-        (118, 4, [50, 54, 57, 60, 64]),
-        (122, 4, [50, 54, 57, 60, 62]),
+    def comp_bar(b: int, c1: Sequence[int], c2: Sequence[int]) -> List[Tuple[int, int, Sequence[int]]]:
+        base = b * 16
+        return [(base, 4, c1), (base + 6, 4, c1), (base + 10, 4, c2)]
+
+    chords: List[Tuple[int, int, Sequence[int]]] = []
+    # A (0-7)
+    for b, c1, c2 in [
+        (0, Gmaj7, Gmaj7), (1, Em9, Em7), (2, Cmaj7, Cmaj9), (3, D9, D9),
+        (4, Bm7, Bm7), (5, Em7, Em9), (6, Am7, Am9), (7, D13, D9),
+        # A' (8-15)
+        (8, Gmaj9, Gmaj7), (9, Em9, Em7), (10, Cmaj9, Cmaj7), (11, D13, D9),
+        (12, Bm9, Bm7), (13, Em9, Em7), (14, Am9, Am7), (15, D13, D9),
+        # B (16-23)
+        (16, Cmaj9, Cmaj7), (17, D13, D9), (18, Bm9, Bm7), (19, Em9, Em7),
+        (20, Am9, Am7), (21, D9, D13), (22, Gmaj7, G7), (23, Cmaj9, D13),
+        # C (24-31)
+        (24, Gmaj9, Gmaj7), (25, Em9, Em7), (26, Am9, Am7), (27, D13, D9),
+        (28, Bm9, Bm7), (29, Em9, Em7), (30, Am9, D13), (31, Gmaj9, D9),
+    ]:
+        if b in (22, 23, 30, 31):
+            base = b * 16
+            chords += [(base, 6, c1), (base + 8, 6, c2)]
+        else:
+            chords += comp_bar(b, c1, c2)
+    tb.add_rhodes_chords(chords, amp=0.075, decay_rate=2.4, strum_sec=0.006, tine_amp=0.16, release_sec=0.14)
+
+    # Strolling 4-Beat Walking Bass (32 bars)
+    walk_bars = [
+        # A (0-7)
+        (43, 47, 50, 54), (40, 43, 47, 50), (36, 40, 43, 47), (38, 42, 45, 48),
+        (47, 45, 42, 38), (40, 43, 47, 43), (45, 43, 40, 36), (38, 42, 45, 42),
+        # A' (8-15): chromatic passing approaches
+        (43, 47, 50, 42), (40, 43, 47, 49), (48, 47, 43, 40), (38, 42, 45, 46),
+        (47, 42, 45, 47), (40, 43, 47, 46), (45, 48, 52, 45), (38, 42, 45, 47),
+        # B (16-23)
+        (48, 43, 40, 48), (50, 45, 42, 48), (47, 45, 42, 47), (40, 43, 47, 50),
+        (45, 48, 43, 45), (38, 42, 45, 48), (43, 47, 50, 41), (48, 43, 50, 45),
+        # C (24-31)
+        (43, 47, 50, 54), (40, 43, 47, 46), (45, 48, 52, 48), (50, 45, 42, 48),
+        (47, 50, 45, 42), (40, 43, 47, 43), (45, 40, 38, 45), (43, 47, 38, 42),
     ]
+    bass: List[Tuple[int, int, int]] = []
+    for b, (n0, n1, n2, n3) in enumerate(walk_bars):
+        base = b * 16
+        bass += [(base, 4, n0), (base + 4, 4, n1), (base + 8, 4, n2), (base + 12, 4, n3)]
+    tb.add_bass(bass, amp=0.215, decay_rate=2.1)
 
-    for step, dur_steps, notes in chords:
-        base_start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.14) * SAMPLE_RATE)
-        amp_per_voice = 0.078 / math.sqrt(len(notes) / 4.0)
-        for v_idx, midi in enumerate(notes):
-            freq = midi_to_hz(midi)
-            strum = int(v_idx * 0.006 * SAMPLE_RATE)
-            w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-            for n in range(note_len):
-                t = n / SAMPLE_RATE
-                att = min(1.0, t / 0.008)
-                decay = math.exp(-t * 2.5)
-                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.14)
-                env = att * decay * rel
-                if env <= 1e-4:
-                    continue
-                tine = math.exp(-t * 18.0) * 0.16
-                sample = (
-                    math.sin(w1 * n)
-                    + 0.18 * math.sin(2.0 * w1 * n)
-                    + (0.04 + tine) * math.sin(3.0 * w1 * n)
-                )
-                add_circular(base_start + strum, n, sample * env * amp_per_voice)
-
-    # 2. Bouncy Warm Triangle Walking Bass (4-beat strolling line!)
-    bass_notes = [
-        # Bar 1 (Gmaj7): G2 B2 D3 F#3
-        (0, 4, 43), (4, 4, 47), (8, 4, 50), (12, 4, 54),
-        # Bar 2 (Em9): E2 G2 B2 D3
-        (16, 4, 40), (20, 4, 43), (24, 4, 47), (28, 4, 50),
-        # Bar 3 (Cmaj7): C2 E2 G2 B2
-        (32, 4, 36), (36, 4, 40), (40, 4, 43), (44, 4, 47),
-        # Bar 4 (D9): D2 F#2 A2 C3
-        (48, 4, 38), (52, 4, 42), (56, 4, 45), (60, 4, 48),
-        # Bar 5 (Bm7): B2 A2 F#2 D2
-        (64, 4, 47), (68, 4, 45), (72, 4, 42), (76, 4, 38),
-        # Bar 6 (Em7): E2 G2 B2 G2
-        (80, 4, 40), (84, 4, 43), (88, 4, 47), (92, 4, 43),
-        # Bar 7 (Am7): A2 G2 E2 C2
-        (96, 4, 45), (100, 4, 43), (104, 4, 40), (108, 4, 36),
-        # Bar 8 (D13): D2 F#2 A2 F#2
-        (112, 4, 38), (116, 4, 42), (120, 4, 45), (124, 4, 42),
-    ]
-    for step, dur_steps, midi in bass_notes:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.06) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.010)
-            decay = math.exp(-t * 2.2)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.06)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            sample = (
-                0.84 * math.sin(w1 * n)
-                + 0.16 * math.sin(2.0 * w1 * n)
-                - 0.08 * math.sin(3.0 * w1 * n)
-            )
-            add_circular(start, n, sample * env * 0.22)
-
-    # 3. Playful Warm-Filtered 25% Pulse + Bell Cafe Stroll Melody + Light Slapback Echo
-    #    G major: G5=79, A5=81, B5=83, C6=84, D6=86, E6=88, F#5=78, D5=74, E5=76
+    # Playful Cafe Bell-Pulse Melody (32 bars)
     melody = [
-        # Bar 1 (Gmaj7): cheerful bouncy hop
-        (0,  3, 79), (4,  2, 83), (6,  4, 86), (10, 2, 83), (12, 4, 81),
-        # Bar 2 (Em9): sunny step down
+        # A (0-7)
+        (0, 3, 79), (4, 2, 83), (6, 4, 86), (10, 2, 83), (12, 4, 81),
         (16, 4, 79), (20, 2, 78), (22, 4, 76), (26, 4, 79),
-        # Bar 3 (Cmaj7): playful lilting jump
         (32, 3, 76), (36, 2, 79), (38, 4, 83), (42, 4, 81),
-        # Bar 4 (D9): crisp cadence lift
         (48, 6, 78), (56, 2, 79), (58, 4, 81),
-        # Bar 5 (Bm7): B-section high sparkle
         (64, 4, 83), (68, 2, 86), (70, 4, 88), (74, 4, 86),
-        # Bar 6 (Em7): breezy cascade
         (80, 4, 83), (84, 2, 81), (86, 4, 79), (90, 4, 76),
-        # Bar 7 (Am7): cozy upbeat bounce
         (96, 3, 79), (100, 2, 81), (102, 4, 84), (106, 4, 83),
-        # Bar 8 (D13): sunny turnaround back to Gmaj7
         (112, 4, 81), (116, 4, 79), (120, 4, 78), (124, 4, 74),
+        # A' (8-15): bouncy syncopated call-and-response
+        (128, 3, 79), (132, 2, 83), (134, 4, 86), (138, 2, 88), (140, 4, 86),
+        (144, 4, 83), (148, 2, 81), (150, 4, 79), (154, 4, 76),
+        (160, 3, 79), (164, 2, 81), (166, 4, 83), (170, 4, 86),
+        (176, 6, 81), (184, 2, 83), (186, 4, 86),
+        (192, 4, 86), (196, 2, 88), (198, 4, 91), (202, 4, 88),
+        (208, 4, 86), (212, 2, 83), (214, 4, 81), (218, 4, 79),
+        (224, 3, 76), (228, 2, 79), (230, 4, 84), (234, 4, 83),
+        (240, 4, 81), (244, 4, 78), (248, 6, 79),
+        # B (16-23): sunny joyful bridge
+        (256, 4, 84), (260, 2, 83), (262, 4, 79), (266, 6, 83),
+        (272, 4, 86), (276, 2, 84), (278, 4, 81), (282, 6, 78),
+        (288, 4, 83), (292, 2, 81), (294, 4, 78), (298, 6, 81),
+        (304, 4, 79), (308, 2, 81), (310, 4, 83), (314, 6, 79),
+        (320, 4, 84), (324, 2, 83), (326, 4, 81), (330, 6, 79),
+        (336, 4, 81), (340, 2, 83), (342, 4, 86), (346, 6, 81),
+        (352, 4, 83), (356, 4, 86), (360, 4, 89), (364, 4, 86),
+        (368, 4, 88), (372, 4, 86), (376, 4, 84), (380, 4, 81),
+        # C (24-31): upbeat stride climax
+        (384, 3, 86), (388, 2, 88), (390, 4, 91), (394, 2, 88), (396, 4, 86),
+        (400, 4, 83), (404, 2, 81), (406, 4, 79), (410, 4, 83),
+        (416, 3, 84), (420, 2, 83), (422, 4, 81), (426, 4, 79),
+        (432, 6, 81), (440, 2, 83), (442, 4, 86),
+        (448, 4, 88), (452, 2, 86), (454, 4, 83), (458, 4, 86),
+        (464, 4, 83), (468, 2, 81), (470, 4, 79), (474, 4, 76),
+        (480, 4, 79), (484, 4, 84), (488, 4, 81), (492, 4, 78),
+        (496, 8, 79), (504, 4, 81), (508, 4, 78),
     ]
-    echo_delay = 2 * step_samples
-    for step, dur_steps, midi in melody:
-        start = step * step_samples
-        dur_sec = dur_steps * step_samples / SAMPLE_RATE
-        note_len = int((dur_sec + 0.12) * SAMPLE_RATE)
-        freq = midi_to_hz(midi)
-        w1 = 2.0 * math.pi * freq / SAMPLE_RATE
-        for n in range(note_len):
-            t = n / SAMPLE_RATE
-            att = min(1.0, t / 0.005)
-            decay = math.exp(-t * 3.8)
-            rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) / 0.12)
-            env = att * decay * rel
-            if env <= 1e-4:
-                continue
-            # Band-limited 25% pulse warmth + cozy bell attack glint
-            bell = math.exp(-t * 22.0) * 0.20
-            sample = (
-                0.70 * math.sin(w1 * n)
-                + (0.34 + bell) * math.sin(2.0 * w1 * n)
-                + 0.14 * math.sin(3.0 * w1 * n)
-                + 0.05 * math.sin(5.0 * w1 * n)
-            ) * env
-            add_circular(start, n, sample * 0.140)
-            add_circular(start + echo_delay, n, sample * 0.032)
+    tb.add_lead(melody, style="cafe_bell", amp=0.136, echo_steps=2, echo_gain=0.22)
 
-    # 4. Light Swung Hi-Hat & Cozy Cafe Kick/Snare
-    kick_len = int(0.082 * SAMPLE_RATE)
-    kick_wave = []
-    phase = 0.0
-    for n in range(kick_len):
-        t = n / SAMPLE_RATE
-        f = 50.0 + 75.0 * math.exp(-t * 42.0)
-        phase += 2.0 * math.pi * f / SAMPLE_RATE
-        env = min(1.0, t / 0.0025) * math.exp(-t * 32.0)
-        kick_wave.append(math.sin(phase) * env * 0.20)
+    # Playful Wooden Marimba Counter-Plucks (A', B, C)
+    marimba_counter = [
+        # A' off-beat answers
+        (140, 4, 74), (156, 4, 71), (172, 4, 76), (188, 4, 78),
+        (204, 4, 78), (220, 4, 74), (236, 4, 76), (252, 4, 74),
+        # B sparkling chordal bounces
+        (264, 4, 76), (280, 4, 74), (296, 4, 74), (312, 4, 76),
+        (328, 4, 76), (344, 4, 78), (360, 4, 79), (376, 4, 78),
+        # C cheerful harmony partner
+        (386, 4, 79), (394, 4, 83), (402, 4, 79), (410, 4, 76),
+        (418, 4, 76), (426, 4, 72), (434, 6, 74),
+        (450, 4, 83), (458, 4, 78), (466, 4, 79), (474, 4, 74),
+        (482, 4, 76), (490, 4, 74), (498, 6, 74),
+    ]
+    tb.add_lead(marimba_counter, style="marimba", amp=0.088, echo_steps=3, echo_gain=0.15)
 
-    for bar in range(8):
-        k_offs = (0, 6, 8) if (bar % 2 == 0) else (0, 6, 8, 14)
-        for off in k_offs:
-            base = (bar * 16 + off) * step_samples
-            for n, v in enumerate(kick_wave):
-                add_circular(base, n, v)
+    # Light Swung Cafe Drums with Bridge Half-Time & Section Fills
+    kicks: List[Tuple[int, float]] = []
+    snares: List[Tuple[int, float]] = []
+    rims: List[Tuple[int, float]] = []
+    hats: List[Tuple[int, float, int]] = []
+    swing_px = int(0.24 * tb.step_samples)
+    for b in range(32):
+        base = b * 16
+        if 16 <= b < 20:  # Breezy bridge rim groove
+            kicks += [(base + 0, 0.85), (base + 10, 0.75)]
+            rims += [(base + 4, 0.90), (base + 12, 0.90)]
+        else:
+            k_offs = (0, 6, 8) if (b % 2 == 0) else (0, 6, 8, 14)
+            for o in k_offs:
+                kicks.append((base + o, 1.0))
+            snares += [(base + 4, 1.0), (base + 12, 1.0)]
+            if b in (3, 7, 11, 27):
+                snares.append((base + 15, 0.55))
+            if b in (15, 23, 31):
+                snares += [(base + 13, 0.55), (base + 14, 0.72), (base + 15, 0.90)]
+        for o in range(0, 16, 2):
+            acc = 0.032 if (o % 4 == 0) else 0.022
+            hats.append((base + o, acc, swing_px if (o % 4 == 2) else 0))
 
-    # Light snappy cafe brush snare on beats 2 & 4 (+ ghost tap on beat 4-and in bars 4, 8)
-    snare_len = int(0.055 * SAMPLE_RATE)
-    for bar in range(8):
-        s_offs = [4, 12] + ([15] if bar in (3, 7) else [])
-        for off in s_offs:
-            base = (bar * 16 + off) * step_samples
-            g = 0.55 if off == 15 else 1.0
-            lp = 0.0
-            for n in range(snare_len):
-                t = n / SAMPLE_RATE
-                noise = rng.next_float()
-                lp += 0.36 * (noise - lp)
-                snap = math.sin(2.0 * math.pi * 330.0 * t) * math.exp(-t * 95.0)
-                env = min(1.0, t / 0.002) * math.exp(-t * 54.0)
-                add_circular(base, n, (lp * 0.072 + snap * 0.052) * env * g)
-
-    # Swung cafe hi-hat groove (quarter + swung off-beat 8th)
-    hat_len = int(0.026 * SAMPLE_RATE)
-    swing_off = int(0.24 * step_samples)
-    for st in range(0, num_steps, 2):
-        is_off = (st % 4 == 2)
-        base = st * step_samples + (swing_off if is_off else 0)
-        accent = 0.032 if (st % 4 == 0) else 0.022
-        prev = 0.0
-        for n in range(hat_len):
-            t = n / SAMPLE_RATE
-            w = rng.next_float()
-            hp = w - 0.72 * prev
-            prev = w
-            env = min(1.0, t / 0.002) * math.exp(-t * 110.0)
-            add_circular(base, n, hp * env * accent)
-
-    buf = one_pole_lowpass(buf, cutoff_hz=4500.0, circular=True)
-    buf = [math.tanh(x * 1.15) for x in buf]
-    peak = max(abs(x) for x in buf) or 1.0
-    scale = 0.90 / peak
-    return [x * scale for x in buf]
-
+    tb.add_kick(kicks, f_base=50.0, f_punch=75.0, amp=0.20)
+    tb.add_snare(snares, tone_hz=330.0, lp_coeff=0.36, amp=0.072)
+    tb.add_rim(rims, amp=0.065)
+    tb.add_hat_or_shaker(hats, length_sec=0.026, hp_coeff=0.72, decay_rate=110.0)
+    return tb.master(cutoff_hz=4500.0)
 
 def normalize_sfx(samples: List[float], target_peak: float = 0.78) -> List[float]:
     # Tiny 2ms fade-in/out to guarantee zero clicks
