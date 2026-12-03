@@ -1,5 +1,9 @@
 # Bento Block (Game Boy Advance)
 
+<p align="center">
+  <img src="docs/cartridge.png" alt="Bento Block Game Boy Advance Cartridge" width="560" />
+</p>
+
 A Cozy Pastel Retro block-puzzle game built in Rust with `agb` for Game Boy Advance emulators and real GBA hardware.
 
 ## Download
