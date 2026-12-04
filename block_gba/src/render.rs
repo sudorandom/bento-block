@@ -191,7 +191,7 @@ impl Renderer {
                 plaque_x,
                 plaque_w,
                 11,
-                "CONTINUE",
+                "Continue",
                 saved_score,
                 selected == 0,
                 blink_arrow,
@@ -201,7 +201,7 @@ impl Renderer {
                 plaque_x,
                 plaque_w,
                 12,
-                "NEW GAME",
+                "New Game",
                 None,
                 selected == 1,
                 blink_arrow,
@@ -221,7 +221,7 @@ impl Renderer {
                 plaque_x,
                 plaque_w,
                 14,
-                "CONTROLS",
+                "Controls",
                 None,
                 selected == 3,
                 blink_arrow,
@@ -233,7 +233,7 @@ impl Renderer {
                 plaque_w,
                 16,
                 Some(tile_ids::ICON_CROWN_CARD),
-                "BEST",
+                "Best",
                 save.high_score,
                 false,
             );
@@ -243,7 +243,7 @@ impl Renderer {
                 plaque_x,
                 plaque_w,
                 11,
-                "PLAY GAME",
+                "Play Game",
                 None,
                 selected == 0,
                 blink_arrow,
@@ -263,7 +263,7 @@ impl Renderer {
                 plaque_x,
                 plaque_w,
                 13,
-                "CONTROLS",
+                "Controls",
                 None,
                 selected == 2,
                 blink_arrow,
@@ -275,14 +275,14 @@ impl Renderer {
                 plaque_w,
                 15,
                 Some(tile_ids::ICON_CROWN_CARD),
-                "BEST",
+                "Best",
                 save.high_score,
                 false,
             );
         }
 
         // Crisp shadowed light prompt floating over the mint hills at y = 18 (gentle 75% duty blink).
-        const PROMPT: &str = "PRESS A OR START";
+        const PROMPT: &str = "Press A or Start";
         let show_prompt = (tick / 18) % 4 != 3;
         for (i, &b) in PROMPT.as_bytes().iter().enumerate() {
             let x = 7 + i as i32;
@@ -325,8 +325,8 @@ impl Renderer {
         );
 
         // Static HUD labels.
-        draw_text(&mut self.bg_ui, 1, 0, "BENTO BLOCK", false);
-        draw_text(&mut self.bg_ui, SIDEBAR_X + 1, 1, "SCORE", false);
+        draw_text(&mut self.bg_ui, 1, 0, "Bento Block", false);
+        draw_text(&mut self.bg_ui, SIDEBAR_X + 1, 1, "Score", false);
         self.bg_ui.set_tile(SIDEBAR_X + 1, 3, tile_ids::ICON_CROWN);
     }
 
@@ -391,12 +391,12 @@ impl Renderer {
         if track_toast_timer > 0 {
             put_text_dark(&mut header, 0, bgm_toast_label(save));
         } else if game.lines_cleared == 0 && !game.game_over {
-            put_text_dark(&mut header, 0, "FILL A LINE!");
+            put_text_dark(&mut header, 0, "Fill a line!");
         } else {
-            put_text_dark(&mut header, 0, "BENTO BLOCK");
+            put_text_dark(&mut header, 0, "Bento Block");
             if game.combo >= 2 {
                 let c = game.combo.min(99);
-                header[11] = tile_ids::font_dark(b'X') as u16;
+                header[11] = tile_ids::font_dark(b'x') as u16;
                 if c >= 10 {
                     header[12] = tile_ids::font_dark(b'0' + (c / 10) as u8) as u16;
                     header[13] = tile_ids::font_dark(b'0' + (c % 10) as u8) as u16;
@@ -495,11 +495,11 @@ impl Renderer {
         let my = 2;
         let mh = 15;
         draw_scrim_outside(&mut self.bg_overlay, mx, my, mw, mh);
-        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "PAUSED", false);
+        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "Paused", false);
 
         let blink = (tick / 16).is_multiple_of(2);
         let bgm_val = bgm_value_label(save);
-        let sfx_val = if save.sfx_muted { "<OFF>" } else { "<ON>" };
+        let sfx_val = if save.sfx_muted { "<Off>" } else { "<On>" };
 
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 2);
         draw_pill_row(
@@ -507,7 +507,7 @@ impl Renderer {
             mx,
             mw,
             my + 3,
-            "RESUME",
+            "Resume",
             None,
             selected == 0,
             blink,
@@ -517,7 +517,7 @@ impl Renderer {
             mx,
             mw,
             my + 4,
-            "CONTROLS",
+            "Controls",
             None,
             selected == 1,
             blink,
@@ -549,7 +549,7 @@ impl Renderer {
             mx,
             mw,
             my + 9,
-            "RESTART",
+            "Restart",
             None,
             selected == 4,
             blink,
@@ -559,13 +559,13 @@ impl Renderer {
             mx,
             mw,
             my + 10,
-            "TITLE SCREEN",
+            "Title Screen",
             None,
             selected == 5,
             blink,
         );
         draw_divider(&mut self.bg_overlay, mx, mw, my + 11);
-        draw_modal_pair_row(&mut self.bg_overlay, mx, mw, my + 12, "A:OK", "B:BACK");
+        draw_modal_pair_row(&mut self.bg_overlay, mx, mw, my + 12, "A: Ok", "B: Back");
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 13);
     }
 
@@ -576,23 +576,23 @@ impl Renderer {
         let my = 2;
         let mh = 15;
         draw_scrim_outside(&mut self.bg_overlay, mx, my, mw, mh);
-        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "CONTROLS", false);
+        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "Controls", false);
 
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 2);
         let bindings: [(&str, &str); 5] = [
-            ("D-PAD", "MOVE"),
-            ("A", "DROP PIECE"),
-            ("L/R/B", "SWAP PIECE"),
-            ("SELECT", "NEXT BGM"),
-            ("START", "PAUSE"),
+            ("D-Pad", "Move"),
+            ("A", "Drop Piece"),
+            ("L/R/B", "Swap Piece"),
+            ("Select", "Next BGM"),
+            ("Start", "Pause"),
         ];
         for (i, (key, action)) in bindings.iter().enumerate() {
             draw_modal_pair_row(&mut self.bg_overlay, mx, mw, my + 3 + i as i32, key, action);
         }
 
         draw_divider(&mut self.bg_overlay, mx, mw, my + 8);
-        draw_modal_centered_row(&mut self.bg_overlay, mx, mw, my + 9, "FILL ROWS OR COLS!");
-        draw_modal_centered_row(&mut self.bg_overlay, mx, mw, my + 10, "1 OR ALL 7 = BONUS");
+        draw_modal_centered_row(&mut self.bg_overlay, mx, mw, my + 9, "Fill rows or cols!");
+        draw_modal_centered_row(&mut self.bg_overlay, mx, mw, my + 10, "1 or all 7 = bonus");
         draw_divider(&mut self.bg_overlay, mx, mw, my + 11);
 
         let blink = (tick / 16).is_multiple_of(2);
@@ -601,7 +601,7 @@ impl Renderer {
             mx,
             mw,
             my + 12,
-            "BACK",
+            "Back",
             None,
             true,
             blink,
@@ -624,9 +624,9 @@ impl Renderer {
         draw_scrim_outside(&mut self.bg_overlay, mx, my, mw, mh);
 
         let title = if is_new_best {
-            "NEW RECORD!"
+            "New Record!"
         } else {
-            "GAME OVER"
+            "Game Over"
         };
         draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, title, is_new_best);
 
@@ -637,7 +637,7 @@ impl Renderer {
             mw,
             my + 3,
             None,
-            "SCORE",
+            "Score",
             game.score,
             false,
         );
@@ -647,7 +647,7 @@ impl Renderer {
             mw,
             my + 4,
             Some(tile_ids::ICON_CROWN_CARD),
-            "BEST",
+            "Best",
             game.high_score,
             false,
         );
@@ -657,7 +657,7 @@ impl Renderer {
             mw,
             my + 5,
             None,
-            "LINES",
+            "Lines",
             game.lines_cleared,
             false,
         );
@@ -667,7 +667,7 @@ impl Renderer {
             mw,
             my + 6,
             None,
-            "MAX COMBO",
+            "Max Combo",
             game.max_combo as u32,
             true,
         );
@@ -681,7 +681,7 @@ impl Renderer {
             mx,
             mw,
             my + 10,
-            "PLAY AGAIN",
+            "Play Again",
             None,
             selected == 0,
             blink,
@@ -692,7 +692,7 @@ impl Renderer {
             mx,
             mw,
             my + 12,
-            "TITLE SCREEN",
+            "Title Screen",
             None,
             selected == 1,
             blink,
@@ -1007,7 +1007,7 @@ fn draw_modal_stat_row(
         }
     }
     if prefix_x && right_idx >= len {
-        row[right_idx - len] = tile_ids::font_card(b'X') as u16;
+        row[right_idx - len] = tile_ids::font_card(b'x') as u16;
     }
 
     for (i, &t) in row.iter().enumerate().take(inner_w) {
@@ -1158,25 +1158,25 @@ fn format_u32_digits(mut val: u32) -> ([u8; 10], usize) {
 
 fn bgm_value_label(save: &SaveData) -> &'static str {
     if save.bgm_muted {
-        return "<OFF>";
+        return "<Off>";
     }
     match save.bgm_track % block_core::BGM_TRACK_COUNT {
-        0 => "<SUNBEAM>",
-        1 => "<MATCHA>",
-        2 => "<MOONLIT>",
-        _ => "<PEBBLE>",
+        0 => "<Sunbeam>",
+        1 => "<Matcha>",
+        2 => "<Moonlit>",
+        _ => "<Pebble>",
     }
 }
 
 fn bgm_toast_label(save: &SaveData) -> &'static str {
     if save.bgm_muted {
-        return "BGM: OFF       ";
+        return "BGM: Off       ";
     }
     match save.bgm_track % block_core::BGM_TRACK_COUNT {
-        0 => "BGM: SUNBEAM   ",
-        1 => "BGM: MATCHA    ",
-        2 => "BGM: MOONLIT   ",
-        _ => "BGM: PEBBLE    ",
+        0 => "BGM: Sunbeam   ",
+        1 => "BGM: Matcha    ",
+        2 => "BGM: Moonlit   ",
+        _ => "BGM: Pebble    ",
     }
 }
 

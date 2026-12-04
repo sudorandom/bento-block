@@ -1,11 +1,11 @@
 //! Exact tile coordinate constants and helpers matching `block_gba/assets/bg_tiles.png`
-//! (256x128 px = 32 columns x 16 rows of 8x8 tiles, imported without deduplication)
+//! (256x168 px = 32 columns x 21 rows of 8x8 tiles, imported without deduplication)
 //! as well as sprite frame indices for `spr_ghost.png`, `spr_fx.png`, and `spr_badges.png`.
 
 #![allow(dead_code)]
 
 pub const ATLAS_COLS: usize = 32;
-pub const ATLAS_ROWS: usize = 16;
+pub const ATLAS_ROWS: usize = 21;
 
 /// Linear tile index into `bg_tiles.png` (`tile_settings[row * 32 + col]`).
 pub const fn tile_idx(col: usize, row: usize) -> usize {
@@ -174,13 +174,12 @@ pub const SOLID_WALLPAPER_CREAM: usize = tile_idx(19, 3);
 pub const BLANK_TRANSPARENT: usize = tile_idx(31, 10);
 
 // =============================================================================
-// Fonts:
-// - Rows 4..=5: Dark Cocoa Font (transparent background)
-// - Rows 6..=7: Light Cream + Cocoa Shadow Font (transparent background)
-// - Rows 8..=9: Dark Cocoa Font on opaque CREAM_CARD fill
-// - Rows 11..=12: Dark Cocoa Font on warm butter-gold beveled selection pill
-// - Rows 14..=15: Light Cream + Cocoa Shadow Font on warm caramel header ribbon
-// ASCII 32..=95 (lowercase a..=z automatically folds to uppercase A..=Z)
+// Fonts (full printable ASCII 32..=126):
+// - Rows 4..=5 / 16: Dark Cocoa Font (transparent background)
+// - Rows 6..=7 / 17: Light Cream + Cocoa Shadow Font (transparent background)
+// - Rows 8..=9 / 18: Dark Cocoa Font on opaque CREAM_CARD fill
+// - Rows 11..=12 / 19: Dark Cocoa Font on warm butter-gold beveled selection pill
+// - Rows 14..=15 / 20: Light Cream + Cocoa Shadow Font on warm caramel header ribbon
 // =============================================================================
 
 pub const FONT_DARK_BASE: usize = tile_idx(0, 4);
@@ -188,6 +187,12 @@ pub const FONT_LIGHT_BASE: usize = tile_idx(0, 6);
 pub const FONT_CARD_BASE: usize = tile_idx(0, 8);
 pub const FONT_PILL_BASE: usize = tile_idx(0, 11);
 pub const FONT_RIBBON_BASE: usize = tile_idx(0, 14);
+
+pub const FONT_DARK_LOWER_BASE: usize = tile_idx(0, 16);
+pub const FONT_LIGHT_LOWER_BASE: usize = tile_idx(0, 17);
+pub const FONT_CARD_LOWER_BASE: usize = tile_idx(0, 18);
+pub const FONT_PILL_LOWER_BASE: usize = tile_idx(0, 19);
+pub const FONT_RIBBON_LOWER_BASE: usize = tile_idx(0, 20);
 
 /// Row 10: Opaque cream-card icons and caramel header ribbon top caps.
 pub const ICON_CROWN_CARD: usize = tile_idx(0, 10);
@@ -222,42 +227,39 @@ pub const MODAL_FRAME: NineSlice = NineSlice {
     br: tile_idx(19, 13),
 };
 
-const fn normalize_ascii(ch: u8) -> usize {
-    let upper = if ch >= b'a' && ch <= b'z' {
-        ch - 32
+const fn font_tile(upper_base: usize, lower_base: usize, ch: u8) -> usize {
+    if ch >= 32 && ch <= 95 {
+        upper_base + (ch - 32) as usize
+    } else if ch >= 96 && ch <= 126 {
+        lower_base + (ch - 96) as usize
     } else {
-        ch
-    };
-    if upper >= 32 && upper <= 95 {
-        (upper - 32) as usize
-    } else {
-        0 // Space
+        upper_base // Space
     }
 }
 
 /// Linear tile index for the dark cocoa 8x8 bitmap font (transparent background).
 pub const fn font_dark(ch: u8) -> usize {
-    FONT_DARK_BASE + normalize_ascii(ch)
+    font_tile(FONT_DARK_BASE, FONT_DARK_LOWER_BASE, ch)
 }
 
 /// Linear tile index for the light cream + cocoa drop-shadow 8x8 bitmap font.
 pub const fn font_light(ch: u8) -> usize {
-    FONT_LIGHT_BASE + normalize_ascii(ch)
+    font_tile(FONT_LIGHT_BASE, FONT_LIGHT_LOWER_BASE, ch)
 }
 
 /// Linear tile index for the dark cocoa 8x8 bitmap font on opaque cream-card fill.
 pub const fn font_card(ch: u8) -> usize {
-    FONT_CARD_BASE + normalize_ascii(ch)
+    font_tile(FONT_CARD_BASE, FONT_CARD_LOWER_BASE, ch)
 }
 
 /// Linear tile index for the dark cocoa 8x8 bitmap font on warm butter-gold selection pill.
 pub const fn font_pill(ch: u8) -> usize {
-    FONT_PILL_BASE + normalize_ascii(ch)
+    font_tile(FONT_PILL_BASE, FONT_PILL_LOWER_BASE, ch)
 }
 
 /// Linear tile index for the cream-white + cocoa shadow 8x8 font on caramel header ribbon.
 pub const fn font_ribbon(ch: u8) -> usize {
-    FONT_RIBBON_BASE + normalize_ascii(ch)
+    font_tile(FONT_RIBBON_BASE, FONT_RIBBON_LOWER_BASE, ch)
 }
 
 // =============================================================================
